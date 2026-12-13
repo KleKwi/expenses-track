@@ -1,3 +1,4 @@
+mod input;
 mod input_probe;
 mod theme;
 use expenses_track::Page;
