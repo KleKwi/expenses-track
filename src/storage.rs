@@ -105,8 +105,15 @@ impl Ledger {
     }
 }
 use std::sync::mpsc::{self, Receiver, SyncSender};
-pub type Reply = Receiver<Result<Vec<Entry>>>;
-type Request = (Option<(String, Entry)>, mpsc::Sender<Result<Vec<Entry>>>);
+#[derive(Debug)]
+pub enum Failure {
+    Unavailable(String),
+    Write,
+    Refresh,
+}
+type Response = std::result::Result<Vec<Entry>, Failure>;
+pub type Reply = Receiver<Response>;
+type Request = (Option<(String, Entry)>, mpsc::Sender<Response>);
 pub struct Worker(SyncSender<Request>, std::thread::JoinHandle<()>);
 impl Worker {
     pub fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
@@ -136,14 +143,13 @@ impl Worker {
                 });
                 for (write, respond) in rx {
                     let result = match &mut db {
-                        Err(err) => Err(err.clone()),
+                        Err(err) => Err(Failure::Unavailable(err.clone())),
                         Ok(db) => (|| {
                             if let Some((id, e)) = write {
-                                db.save(&id, &e)?;
+                                db.save(&id, &e).map_err(|_| Failure::Write)?;
                             }
-                            db.recent()
-                        })()
-                        .map_err(|e| e.to_string()),
+                            db.recent().map_err(|_| Failure::Refresh)
+                        })(),
                     };
                     let _ = respond.send(result);
                 }
@@ -228,6 +234,16 @@ mod tests {
                 vec![entry.clone()]
             );
         }
+        let mut invalid = entry.clone();
+        invalid.day = "2026-02-30".into();
+        assert!(matches!(
+            first
+                .request(Some(("bad".into(), invalid)))
+                .unwrap()
+                .recv()
+                .unwrap(),
+            Err(Failure::Write)
+        ));
         let second = Worker::start(p.clone()).unwrap();
         assert!(second.request(None).unwrap().recv().unwrap().is_err());
         second.shutdown().unwrap();

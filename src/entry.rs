@@ -3,17 +3,7 @@ use expenses_track::money::Money;
 use gpui::{prelude::*, *};
 use gpui_widgets::{DatePicker, Modal, Select, TextInput};
 
-const EXPENSE: &[&str] = &[
-    "餐饮",
-    "交通",
-    "购物",
-    "居住",
-    "娱乐",
-    "医疗",
-    "其他",
-    "未分类",
-];
-const INCOME: &[&str] = &["工资", "其他", "未分类"];
+use expenses_track::storage::{EXPENSE, Entry, INCOME};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Date,
@@ -57,6 +47,7 @@ pub(super) struct Draft {
     restore: Option<FocusHandle>,
     error: Option<&'static str>,
     review: Option<String>,
+    operation: String,
 }
 impl Desktop {
     pub(super) fn open_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -71,6 +62,14 @@ impl Desktop {
                 restore,
                 error: None,
                 review: None,
+                operation: format!(
+                    "{:032x}-{:016x}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos(),
+                    std::process::id()
+                ),
             });
         }
         cx.notify();
@@ -85,12 +84,16 @@ impl Desktop {
     }
     pub(super) fn entry_modal(&self, cx: &mut Context<Self>) -> Modal {
         let draft = self.draft.as_ref().unwrap();
-        let modal = Modal::new("记一笔 · 输入预览")
-            .id("entry")
-            .width(px(460.))
-            .mask_closable(false)
-            .keyboard_closable(false)
-            .closable(false);
+        let modal = Modal::new(if self.preview() {
+            "记一笔 · 输入预览"
+        } else {
+            "记一笔"
+        })
+        .id("entry")
+        .width(px(460.))
+        .mask_closable(false)
+        .keyboard_closable(false)
+        .closable(false);
         let button = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
@@ -111,23 +114,83 @@ impl Desktop {
                         .gap_3()
                         .child(summary)
                         .child(format!("备注：{}", draft.note.read(cx).text()))
-                        .child("仅预览，不会保存到账本。"),
+                        .child(if self.preview() {
+                            "仅预览，不会保存到账本。".to_string()
+                        } else if self.busy
+                            || self.worker.is_none()
+                            || self.status.starts_with("保存失败")
+                            || self.uncertain
+                        {
+                            self.status.clone()
+                        } else {
+                            "请确认金额、日期和分类".to_string()
+                        }),
                 )
                 .footer(
                     div()
                         .flex()
                         .gap_2()
-                        .child(button("back", "继续编辑", false).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                let d = this.draft.as_mut().unwrap();
-                                d.review = None;
-                                window.focus(&d.amount.focus_handle(cx), cx);
-                                cx.notify()
-                            },
-                        )))
                         .child(
-                            button("done", "结束预览", true)
-                                .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
+                            button(
+                                "back",
+                                if self.uncertain {
+                                    "等待核对"
+                                } else {
+                                    "继续编辑"
+                                },
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    if this.busy || this.uncertain {
+                                        return;
+                                    }
+                                    let d = this.draft.as_mut().unwrap();
+                                    d.review = None;
+                                    window.focus(&d.amount.focus_handle(cx), cx);
+                                    cx.notify()
+                                },
+                            )),
+                        )
+                        .child(
+                            button(
+                                "done",
+                                if self.preview() {
+                                    "结束预览"
+                                } else if self.busy {
+                                    "处理中…"
+                                } else {
+                                    if self.uncertain {
+                                        "重试同一笔"
+                                    } else {
+                                        "确认保存"
+                                    }
+                                },
+                                true,
+                            )
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                if this.preview() {
+                                    this.close_entry(w, cx);
+                                    return;
+                                }
+                                if this.busy {
+                                    return;
+                                }
+                                let Some(d) = this.draft.as_ref() else { return };
+                                let f = &d.fields;
+                                let Some((y, m, day)) = f.date else { return };
+                                let Ok(amount) = Money::parse_yuan(d.amount.read(cx).text()) else {
+                                    return;
+                                };
+                                let e = Entry {
+                                    income: f.income,
+                                    day: format!("{y:04}-{m:02}-{day:02}"),
+                                    category: f.categories()[f.category].into(),
+                                    fen: amount.fen(),
+                                    note: d.note.read(cx).text().to_owned(),
+                                };
+                                this.request(Some((d.operation.clone(), e)), cx);
+                            })),
                         ),
                 );
         }

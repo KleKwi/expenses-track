@@ -22,13 +22,95 @@ mod tests {
         );
     }
 }
+use expenses_track::storage::{Entry, Failure, Worker};
 struct Desktop {
+    worker: Option<std::sync::Arc<Worker>>,
+    rows: Vec<Entry>,
+    busy: bool,
+    uncertain: bool,
+    status: String,
     draft: Option<entry::Draft>,
     probe: bool,
     input: Option<Entity<input_probe::InputProbe>>,
     page: Page,
 }
 
+impl Desktop {
+    fn preview(&self) -> bool {
+        self.probe || self.input.is_some()
+    }
+    fn request(&mut self, write: Option<(String, Entry)>, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let saving = write.is_some();
+        let Some(worker) = self.worker.as_ref() else {
+            return;
+        };
+        let Ok(reply) = worker.request(write) else {
+            self.worker = None;
+            self.status = "账本暂不可用，请重新启动".into();
+            cx.notify();
+            return;
+        };
+        self.busy = true;
+        self.status = if saving {
+            "正在保存…"
+        } else {
+            "正在打开账本…"
+        }
+        .into();
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { reply.recv() });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Ok(rows)) => {
+                        this.uncertain = false;
+                        this.rows = rows;
+                        if saving {
+                            this.draft = None;
+                            this.page = Page::Ledger;
+                            this.status = "已保存 · 按交易日期显示最近 100 笔".into()
+                        } else {
+                            this.status = if this.rows.is_empty() {
+                                "暂无交易记录"
+                            } else {
+                                "按交易日期显示最近 100 笔"
+                            }
+                            .into()
+                        }
+                    }
+                    Ok(Err(Failure::Write)) if !this.uncertain => {
+                        this.status = "保存失败，请检查日期、分类和磁盘空间后重试".into();
+                    }
+                    Ok(Err(Failure::Refresh)) if saving => {
+                        this.draft = None;
+                        this.uncertain = false;
+                        this.rows.clear();
+                        this.page = Page::Ledger;
+                        this.status = "已保存，但刷新失败，请重启查看".into();
+                    }
+                    Ok(Err(Failure::Unavailable(msg))) => {
+                        this.worker = None;
+                        this.status = msg
+                    }
+                    _ => {
+                        this.uncertain = saving;
+                        this.status = "未能确认结果，请重试同一笔或重启核对账单".into();
+                        if !saving {
+                            this.worker = None;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut nav = div()
@@ -99,20 +181,55 @@ impl Render for Desktop {
                             .rounded(px(theme::RADIUS))
                             .bg(rgb(theme::SURFACE))
                             .p_6()
-                            .child(match self.page {
-                                Page::Overview => "暂无收支数据",
-                                Page::Ledger if self.probe => {
-                                    "性能验证 · 10,000 笔合成流水，不写入账本"
+                            .child(
+                                match self.page {
+                                    Page::Overview if self.preview() => "验证模式 · 不写入账本",
+                                    Page::Overview => self.status.as_str(),
+                                    Page::Ledger if self.probe => {
+                                        "性能验证 · 10,000 笔合成流水，不写入账本"
+                                    }
+                                    Page::Ledger => self.status.as_str(),
+                                    Page::Assistant => "尚未配置 AI 服务",
+                                    Page::Import => "暂无导入记录",
+                                    Page::Settings => "个人账本 · 人民币（CNY）",
                                 }
-                                Page::Ledger => "暂无交易记录",
-                                Page::Assistant => "尚未配置 AI 服务",
-                                Page::Import => "暂无导入记录",
-                                Page::Settings => "个人账本 · 人民币（CNY）",
-                            }),
+                                .to_owned(),
+                            ),
                     )
                     .when(self.page == Page::Overview, |panel| {
                         panel.children(self.input.clone())
                     })
+                    .when(
+                        !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
+                        |panel| {
+                            panel.child(
+                                div()
+                                    .id("real-entries")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .children(self.rows.iter().map(|e| {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_4()
+                                            .p_3()
+                                            .bg(rgb(theme::SURFACE))
+                                            .border_b_1()
+                                            .border_color(rgb(theme::LINE))
+                                            .child(e.day.clone())
+                                            .child(e.category.clone())
+                                            .child(div().flex_1().truncate().child(e.note.clone()))
+                                            .child(format!(
+                                                "{} ¥{}.{:02}",
+                                                if e.income { "+" } else { "−" },
+                                                e.fen / 100,
+                                                e.fen % 100
+                                            ))
+                                    })),
+                            )
+                        },
+                    )
                     .when(self.probe && self.page == Page::Ledger, |panel| {
                         panel.child(
                             uniform_list("sample-list", SAMPLE_SIZE, |range, _, _| {
@@ -144,7 +261,18 @@ impl Render for Desktop {
 }
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    let probe = std::env::args_os().any(|a| a == "--probe-list" || a == "--probe-input");
+    let owner = if probe {
+        None
+    } else {
+        std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .and_then(|p| Worker::start(p.join("ExpensesTrack/data/ledger.sqlite3")).ok())
+            .map(std::sync::Arc::new)
+    };
+    let worker = owner.clone();
+    gpui_platform::application().run(move |cx: &mut App| {
         gpui_widgets::text_input::bind_keys(cx);
         gpui_widgets::theme::set_theme(gpui_widgets::Theme::light().with_accent(rgb(theme::BRAND)));
         cx.on_window_closed(|cx, _| {
@@ -163,14 +291,28 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |_, cx| {
-                cx.new(|cx| Desktop {
-                    draft: None,
-                    input: std::env::args_os()
-                        .any(|a| a == "--probe-input")
-                        .then(|| cx.new(input_probe::InputProbe::new)),
-                    page: Page::default(),
-                    probe: std::env::args_os().any(|a| a == "--probe-list"),
+            move |_, cx| {
+                cx.new(move |cx| {
+                    let mut ui = Desktop {
+                        worker,
+                        rows: vec![],
+                        busy: false,
+                        uncertain: false,
+                        status: if probe {
+                            "验证模式 · 不写入账本"
+                        } else {
+                            "账本不可用，请检查本地应用数据目录"
+                        }
+                        .into(),
+                        draft: None,
+                        input: std::env::args_os()
+                            .any(|a| a == "--probe-input")
+                            .then(|| cx.new(input_probe::InputProbe::new)),
+                        page: Page::default(),
+                        probe: std::env::args_os().any(|a| a == "--probe-list"),
+                    };
+                    ui.request(None, cx);
+                    ui
                 })
             },
         );
@@ -183,4 +325,7 @@ fn main() {
         })
         .detach();
     });
+    if let Some(worker) = owner.and_then(std::sync::Arc::into_inner) {
+        let _ = worker.shutdown();
+    }
 }
