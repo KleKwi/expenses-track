@@ -22,10 +22,10 @@ mod tests {
         );
     }
 }
-use expenses_track::storage::{Entry, Failure, Worker};
+use expenses_track::storage::{Change, Failure, Row, Worker};
 struct Desktop {
     worker: Option<std::sync::Arc<Worker>>,
-    rows: Vec<Entry>,
+    rows: Vec<Row>,
     busy: bool,
     uncertain: bool,
     status: String,
@@ -39,11 +39,12 @@ impl Desktop {
     fn preview(&self) -> bool {
         self.probe || self.input.is_some()
     }
-    fn request(&mut self, write: Option<(String, Entry)>, cx: &mut Context<Self>) {
+    fn request(&mut self, write: Option<Change>, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
         let saving = write.is_some();
+        let deleting = matches!(write, Some(Change::Delete(_)));
         let Some(worker) = self.worker.as_ref() else {
             return;
         };
@@ -73,7 +74,12 @@ impl Desktop {
                         if saving {
                             this.draft = None;
                             this.page = Page::Ledger;
-                            this.status = "已保存 · 按交易日期显示最近 100 笔".into()
+                            this.status = if deleting {
+                                "已删除"
+                            } else {
+                                "已保存 · 按交易日期显示最近 100 笔"
+                            }
+                            .into()
                         } else {
                             this.status = if this.rows.is_empty() {
                                 "暂无交易记录"
@@ -82,6 +88,10 @@ impl Desktop {
                             }
                             .into()
                         }
+                    }
+                    Ok(Err(Failure::Conflict)) => {
+                        this.uncertain = false;
+                        this.status = "保存失败：记录已变更或删除，请保留草稿内容，重启核对".into();
                     }
                     Ok(Err(Failure::Write)) if !this.uncertain => {
                         this.status = "保存失败，请检查日期、分类和磁盘空间后重试".into();
@@ -208,7 +218,9 @@ impl Render for Desktop {
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
-                                    .children(self.rows.iter().map(|e| {
+                                    .children(self.rows.iter().enumerate().map(|(index, e)| {
+                                        let edit = e.clone();
+                                        let delete = e.clone();
                                         div()
                                             .flex()
                                             .items_center()
@@ -226,6 +238,30 @@ impl Render for Desktop {
                                                 e.fen / 100,
                                                 e.fen % 100
                                             ))
+                                            .child(
+                                                div()
+                                                    .id(("edit", index))
+                                                    .cursor_pointer()
+                                                    .text_color(rgb(theme::BRAND))
+                                                    .child("编辑")
+                                                    .on_click(cx.listener(
+                                                        move |this, _, w, cx| {
+                                                            this.open_row(&edit, false, w, cx)
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(("delete", index))
+                                                    .cursor_pointer()
+                                                    .text_color(rgb(theme::MUTED))
+                                                    .child("删除")
+                                                    .on_click(cx.listener(
+                                                        move |this, _, w, cx| {
+                                                            this.open_row(&delete, true, w, cx)
+                                                        },
+                                                    )),
+                                            )
                                     })),
                             )
                         },

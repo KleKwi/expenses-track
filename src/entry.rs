@@ -3,7 +3,7 @@ use expenses_track::money::Money;
 use gpui::{prelude::*, *};
 use gpui_widgets::{DatePicker, Modal, Select, TextInput};
 
-use expenses_track::storage::{EXPENSE, Entry, INCOME};
+use expenses_track::storage::{Change, EXPENSE, Entry, INCOME, Row};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Date,
@@ -48,6 +48,8 @@ pub(super) struct Draft {
     error: Option<&'static str>,
     review: Option<String>,
     operation: String,
+    original: Option<Row>,
+    deleting: bool,
 }
 impl Desktop {
     pub(super) fn open_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,6 +64,8 @@ impl Desktop {
                 restore,
                 error: None,
                 review: None,
+                original: None,
+                deleting: false,
                 operation: format!(
                     "{:032x}-{:016x}",
                     std::time::SystemTime::now()
@@ -71,6 +75,58 @@ impl Desktop {
                     std::process::id()
                 ),
             });
+        }
+        cx.notify();
+    }
+    pub(super) fn open_row(
+        &mut self,
+        row: &Row,
+        deleting: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.draft.is_some() || self.preview() {
+            return;
+        }
+        let mut fields = Fields {
+            income: row.income,
+            ..Default::default()
+        };
+        let Some(category) = fields.categories().iter().position(|x| *x == row.category) else {
+            self.status = "无法识别原分类".into();
+            cx.notify();
+            return;
+        };
+        let mut parts = row.day.split('-');
+        let (Some(y), Some(m), Some(day)) = (
+            parts.next().and_then(|v| v.parse().ok()),
+            parts.next().and_then(|v| v.parse().ok()),
+            parts.next().and_then(|v| v.parse().ok()),
+        ) else {
+            return;
+        };
+        fields.category = category;
+        fields.date = Some((y, m, day));
+        fields.month = Some((y, m));
+        self.open_entry(w, cx);
+        let d = self.draft.as_mut().unwrap();
+        d.original = Some(row.clone());
+        d.deleting = deleting;
+        d.fields = fields;
+        let amount = format!("{}.{:02}", row.fen / 100, row.fen % 100);
+        d.amount
+            .update(cx, |t, cx| t.set_text(amount.clone(), w, cx));
+        d.note
+            .update(cx, |t, cx| t.set_text(row.note.clone(), w, cx));
+        if deleting {
+            d.review = Some(format!(
+                "{} · {} · {} · ¥{}",
+                row.day,
+                if row.income { "收入" } else { "支出" },
+                row.category,
+                amount
+            ));
+            w.blur(cx)
         }
         cx.notify();
     }
@@ -84,7 +140,11 @@ impl Desktop {
     }
     pub(super) fn entry_modal(&self, cx: &mut Context<Self>) -> Modal {
         let draft = self.draft.as_ref().unwrap();
-        let modal = Modal::new(if self.preview() {
+        let modal = Modal::new(if draft.deleting {
+            "删除账单"
+        } else if draft.original.is_some() {
+            "编辑账单"
+        } else if self.preview() {
             "记一笔 · 输入预览"
         } else {
             "记一笔"
@@ -123,7 +183,12 @@ impl Desktop {
                         {
                             self.status.clone()
                         } else {
-                            "请确认金额、日期和分类".to_string()
+                            if draft.deleting {
+                                "确认删除这笔记录？删除后将不再显示在账单中。"
+                            } else {
+                                "请确认金额、日期和分类"
+                            }
+                            .to_string()
                         }),
                 )
                 .footer(
@@ -136,13 +201,21 @@ impl Desktop {
                                 if self.uncertain {
                                     "等待核对"
                                 } else {
-                                    "继续编辑"
+                                    if draft.deleting {
+                                        "取消"
+                                    } else {
+                                        "继续编辑"
+                                    }
                                 },
                                 false,
                             )
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     if this.busy || this.uncertain {
+                                        return;
+                                    }
+                                    if this.draft.as_ref().is_some_and(|d| d.deleting) {
+                                        this.close_entry(window, cx);
                                         return;
                                     }
                                     let d = this.draft.as_mut().unwrap();
@@ -165,7 +238,11 @@ impl Desktop {
                                     if self.uncertain {
                                         "重试同一笔"
                                     } else {
-                                        "确认保存"
+                                        if draft.deleting {
+                                            "确认删除"
+                                        } else {
+                                            "确认保存"
+                                        }
                                     }
                                 },
                                 true,
@@ -179,6 +256,12 @@ impl Desktop {
                                     return;
                                 }
                                 let Some(d) = this.draft.as_ref() else { return };
+                                if d.deleting {
+                                    if let Some(row) = d.original.clone() {
+                                        this.request(Some(Change::Delete(row)), cx)
+                                    }
+                                    return;
+                                }
                                 let f = &d.fields;
                                 let Some((y, m, day)) = f.date else { return };
                                 let Ok(amount) = Money::parse_yuan(d.amount.read(cx).text()) else {
@@ -191,7 +274,13 @@ impl Desktop {
                                     fen: amount.fen(),
                                     note: d.note.read(cx).text().to_owned(),
                                 };
-                                this.request(Some((d.operation.clone(), e)), cx);
+                                this.request(
+                                    Some(match d.original.clone() {
+                                        Some(row) => Change::Replace(row, e),
+                                        None => Change::Create(d.operation.clone(), e),
+                                    }),
+                                    cx,
+                                );
                             })),
                         ),
                 );

@@ -68,7 +68,58 @@ pub struct Entry {
     pub fen: i64,
     pub note: String,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub id: String,
+    pub version: i64,
+    pub entry: Entry,
+}
+impl std::ops::Deref for Row {
+    type Target = Entry;
+    fn deref(&self) -> &Entry {
+        &self.entry
+    }
+}
+#[derive(Clone)]
+pub enum Change {
+    Create(String, Entry),
+    Replace(Row, Entry),
+    Delete(Row),
+}
 impl Ledger {
+    fn apply(&mut self, change: Change) -> std::result::Result<(), Failure> {
+        match change {
+            Change::Create(id, e) => self.save(&id, &e).map_err(|_| Failure::Write),
+            Change::Replace(row, e) => self.modify(&row, Some(&e)),
+            Change::Delete(row) => self.modify(&row, None),
+        }
+    }
+    fn modify(
+        &mut self,
+        row: &Row,
+        replacement: Option<&Entry>,
+    ) -> std::result::Result<(), Failure> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| Failure::Write)?;
+        let changed=if let Some(e)=replacement {
+            let kind=if e.income{"income"}else{"expense"};
+            tx.execute("UPDATE entries SET kind=?3, amount_fen=?4, occurred_day=?5, note=?6,
+                category_id=(SELECT id FROM categories WHERE direction=?3 AND name=?7 AND active=1),
+                version=version+1,updated_at=CURRENT_TIMESTAMP
+                WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version,kind,e.fen,e.day,e.note,e.category])
+        }else{
+            tx.execute("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,version=version+1
+                WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version])
+        }.map_err(|_|Failure::Write)?;
+        if changed != 1 {
+            return Err(Failure::Conflict);
+        }
+        tx.execute("UPDATE ledger_meta SET revision=revision+1", [])
+            .map_err(|_| Failure::Write)?;
+        tx.commit().map_err(|_| Failure::Write)
+    }
     fn save(&mut self, id: &str, e: &Entry) -> rusqlite::Result<()> {
         use rusqlite::OptionalExtension;
         let tx = self
@@ -90,15 +141,19 @@ impl Ledger {
         tx.execute("UPDATE ledger_meta SET revision=revision+1", [])?;
         tx.commit()
     }
-    fn recent(&self) -> rusqlite::Result<Vec<Entry>> {
-        let mut q=self.0.prepare("SELECT kind='income',occurred_day,name,amount_fen,note FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL ORDER BY occurred_day DESC,e.id DESC LIMIT 100")?;
+    fn recent(&self) -> rusqlite::Result<Vec<Row>> {
+        let mut q=self.0.prepare("SELECT kind='income',occurred_day,name,amount_fen,note,e.id,e.version FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL ORDER BY occurred_day DESC,e.id DESC LIMIT 100")?;
         q.query_map([], |r| {
-            Ok(Entry {
-                income: r.get(0)?,
-                day: r.get(1)?,
-                category: r.get(2)?,
-                fen: r.get(3)?,
-                note: r.get(4)?,
+            Ok(Row {
+                id: r.get(5)?,
+                version: r.get(6)?,
+                entry: Entry {
+                    income: r.get(0)?,
+                    day: r.get(1)?,
+                    category: r.get(2)?,
+                    fen: r.get(3)?,
+                    note: r.get(4)?,
+                },
             })
         })?
         .collect()
@@ -109,11 +164,12 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 pub enum Failure {
     Unavailable(String),
     Write,
+    Conflict,
     Refresh,
 }
-type Response = std::result::Result<Vec<Entry>, Failure>;
+type Response = std::result::Result<Vec<Row>, Failure>;
 pub type Reply = Receiver<Response>;
-type Request = (Option<(String, Entry)>, mpsc::Sender<Response>);
+type Request = (Option<Change>, mpsc::Sender<Response>);
 pub struct Worker(SyncSender<Request>, std::thread::JoinHandle<()>);
 impl Worker {
     pub fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
@@ -145,8 +201,7 @@ impl Worker {
                     let result = match &mut db {
                         Err(err) => Err(Failure::Unavailable(err.clone())),
                         Ok(db) => (|| {
-                            if let Some((id, e)) = write {
-                                db.save(&id, &e).map_err(|_| Failure::Write)?;
+                            if let Some(change) = write { db.apply(change)?;
                             }
                             db.recent().map_err(|_| Failure::Refresh)
                         })(),
@@ -161,7 +216,7 @@ impl Worker {
         drop(self.0);
         self.1.join()
     }
-    pub fn request(&self, write: Option<(String, Entry)>) -> Result<Reply> {
+    pub fn request(&self, write: Option<Change>) -> Result<Reply> {
         let (tx, rx) = mpsc::channel();
         self.0.try_send((write, tx)).map_err(|e| e.to_string())?;
         Ok(rx)
@@ -205,7 +260,11 @@ mod tests {
         let worker = Worker::start(p.clone()).unwrap();
         assert_eq!(
             worker.request(None).unwrap().recv().unwrap().unwrap(),
-            vec![e]
+            vec![Row {
+                id: "a".into(),
+                version: 1,
+                entry: e
+            }]
         );
         worker.shutdown().unwrap();
         std::fs::remove_file(p.with_extension("lock")).unwrap();
@@ -222,7 +281,7 @@ mod tests {
             fen: 1234,
             note: "测试".into(),
         };
-        let write = Some(("test-1".to_owned(), entry.clone()));
+        let write = Some(Change::Create("test-1".to_owned(), entry.clone()));
         for _ in 0..2 {
             assert_eq!(
                 first
@@ -231,14 +290,18 @@ mod tests {
                     .recv()
                     .unwrap()
                     .unwrap(),
-                vec![entry.clone()]
+                vec![Row {
+                    id: "test-1".into(),
+                    version: 1,
+                    entry: entry.clone()
+                }]
             );
         }
         let mut invalid = entry.clone();
         invalid.day = "2026-02-30".into();
         assert!(matches!(
             first
-                .request(Some(("bad".into(), invalid)))
+                .request(Some(Change::Create("bad".into(), invalid)))
                 .unwrap()
                 .recv()
                 .unwrap(),
@@ -251,10 +314,59 @@ mod tests {
         let reopened = Worker::start(p.clone()).unwrap();
         assert_eq!(
             reopened.request(None).unwrap().recv().unwrap().unwrap(),
-            vec![entry]
+            vec![Row {
+                id: "test-1".into(),
+                version: 1,
+                entry
+            }]
         );
         reopened.shutdown().unwrap();
         std::fs::remove_file(p.with_extension("lock")).unwrap();
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn edit_and_soft_delete_guard_versions() {
+        let p = temp();
+        let mut db = Ledger::open(&p).unwrap();
+        let mut e = Entry {
+            income: false,
+            day: "2026-01-01".into(),
+            fen: 29,
+            note: "午餐".into(),
+            category: "餐饮".into(),
+        };
+        db.save("a", &e).unwrap();
+        let old = db.recent().unwrap().remove(0);
+        e.income = true;
+        assert!(matches!(db.modify(&old, Some(&e)), Err(Failure::Write)));
+        assert_eq!(db.recent().unwrap(), vec![old.clone()]);
+        e.category = "工资".into();
+        e.fen = 101;
+        db.modify(&old, Some(&e)).unwrap();
+        assert!(matches!(db.modify(&old, None), Err(Failure::Conflict)));
+        assert!(matches!(
+            db.modify(&old, Some(&old.entry)),
+            Err(Failure::Conflict)
+        ));
+        let current = db.recent().unwrap().remove(0);
+        assert_eq!(current.entry, e);
+        assert_eq!(current.version, 2);
+        db.modify(&current, None).unwrap();
+        assert!(matches!(db.modify(&current, None), Err(Failure::Conflict)));
+        drop(db);
+        let db = Ledger::open(&p).unwrap();
+        assert!(db.recent().unwrap().is_empty());
+        assert_eq!(db.revision().unwrap(), 3);
+        assert_eq!(
+            db.0.query_row(
+                "SELECT version FROM entries WHERE id='a' AND deleted_at IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
+        drop(db);
         std::fs::remove_file(p).unwrap();
     }
     #[test]
