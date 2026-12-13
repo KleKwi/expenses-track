@@ -483,6 +483,7 @@ impl Render for Desktop {
             .child(
                 div()
                     .id("new-entry")
+                    .debug_selector(|| "new-entry".into())
                     .cursor_pointer()
                     .rounded(px(theme::RADIUS))
                     .bg(rgb(theme::BRAND))
@@ -598,6 +599,7 @@ impl Render for Desktop {
                                             .child(
                                                 div()
                                                     .id(("edit", index))
+                                                    .debug_selector(move || format!("edit-{index}"))
                                                     .cursor_pointer()
                                                     .text_color(rgb(theme::BRAND))
                                                     .child("编辑")
@@ -610,6 +612,9 @@ impl Render for Desktop {
                                             .child(
                                                 div()
                                                     .id(("delete", index))
+                                                    .debug_selector(move || {
+                                                        format!("delete-{index}")
+                                                    })
                                                     .cursor_pointer()
                                                     .text_color(rgb(theme::MUTED))
                                                     .child("删除")
@@ -669,8 +674,7 @@ mod native_ui {
         cx.run_until_parked();
     }
 
-    #[test]
-    fn month_navigation_and_ledger_drilldown() {
+    fn with_window(test: impl FnOnce(&Worker, &Entity<Desktop>, &mut VisualTestContext)) {
         let dir = std::env::temp_dir().join(format!(
             "expenses-gpui-{}-{}",
             std::process::id(),
@@ -681,36 +685,6 @@ mod native_ui {
         ));
         std::fs::create_dir(&dir).unwrap();
         let worker = Arc::new(Worker::start(dir.join("test.sqlite3")).unwrap());
-        let (start, end) = worker
-            .query(
-                None,
-                Filter {
-                    month_offset: Some(0),
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap()
-            .range
-            .unwrap();
-        for (id, income, fen, category) in [("out", false, 1299, "餐饮"), ("in", true, 800, "工资")]
-        {
-            let entry = Entry {
-                income,
-                fen,
-                category: category.into(),
-                day: start.clone(),
-                note: "测试".into(),
-            };
-            worker
-                .request(Some(Change::Create(id.into(), entry)))
-                .unwrap()
-                .recv()
-                .unwrap()
-                .unwrap();
-        }
         {
             let mut app = TestAppContext::single();
             let (view, cx) = app.add_window_view(|_, cx| {
@@ -734,6 +708,48 @@ mod native_ui {
                 s
             });
             cx.run_until_parked();
+            test(&worker, &view, cx);
+            app.quit();
+        }
+        Arc::try_unwrap(worker).ok().unwrap().shutdown().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn month_navigation_and_ledger_drilldown() {
+        with_window(|worker, view, cx| {
+            let (start, end) = worker
+                .query(
+                    None,
+                    Filter {
+                        month_offset: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap()
+                .range
+                .unwrap();
+            for (id, income, fen, category) in
+                [("out", false, 1299, "餐饮"), ("in", true, 800, "工资")]
+            {
+                let entry = Entry {
+                    income,
+                    fen,
+                    category: category.into(),
+                    day: start.clone(),
+                    note: "测试".into(),
+                };
+                worker
+                    .request(Some(Change::Create(id.into(), entry)))
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap();
+            }
+            view.update(cx, |s, cx| s.request(None, cx));
+            cx.run_until_parked();
             view.read_with(cx, |s, _| {
                 let m = s.overview.as_ref().unwrap();
                 assert_eq!((m.count, m.income, m.expense), (2, 800, 1299));
@@ -755,10 +771,54 @@ mod native_ui {
                 assert_eq!(s.rows[0].id, "out");
                 assert!(!s.busy);
             });
-            app.quit();
-        }
-        Arc::try_unwrap(worker).ok().unwrap().shutdown().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
+        });
+    }
+    #[test]
+    fn entry_validation_create_edit_and_delete() {
+        with_window(|worker, view, cx| {
+            let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            click(cx, "new-entry");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("0");
+            click(cx, "review");
+            assert!(cx.debug_bounds("done").is_none());
+            assert!(rows().is_empty());
+            click(cx, "discard");
+            click(cx, "new-entry");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("12.99");
+            click(cx, "review");
+            assert!(rows().is_empty());
+            click(cx, "done");
+            let saved = rows();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].fen, 1299);
+            assert_eq!(saved[0].day, "2026-01-02");
+            click(cx, "edit-0");
+            click(cx, "in");
+            click(cx, "review");
+            click(cx, "done");
+            let edited = rows();
+            assert_eq!(edited.len(), 1);
+            assert_eq!(edited[0].id, saved[0].id);
+            assert!(edited[0].income);
+            assert_eq!(edited[0].fen, 1299);
+            click(cx, "delete-0");
+            click(cx, "back");
+            assert_eq!(rows().len(), 1);
+            click(cx, "delete-0");
+            click(cx, "done");
+            assert!(rows().is_empty());
+            view.read_with(cx, |s, _| assert!(s.rows.is_empty() && s.draft.is_none()));
+        });
     }
 }
 fn main() {

@@ -51,6 +51,12 @@ pub(super) struct Draft {
     original: Option<Row>,
     deleting: bool,
 }
+#[cfg(all(test, debug_assertions))]
+impl Draft {
+    pub(super) fn set_test_date(&mut self) {
+        self.fields.date = Some((2026, 1, 2));
+    }
+}
 impl Desktop {
     pub(super) fn open_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.is_none() {
@@ -157,6 +163,7 @@ impl Desktop {
         let button = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_string())
                 .cursor_pointer()
                 .rounded(px(theme::RADIUS))
                 .px_4()
