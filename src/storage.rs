@@ -60,6 +60,88 @@ impl Ledger {
         )
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub income: bool,
+    pub day: String,
+    pub category: String,
+    pub fen: i64,
+    pub note: String,
+}
+impl Ledger {
+    fn save(&mut self, id: &str, e: &Entry) -> rusqlite::Result<()> {
+        use rusqlite::OptionalExtension;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let kind = if e.income { "income" } else { "expense" };
+        let args = params![id, kind, e.fen, e.day, e.category, e.note];
+        let same=tx.query_row("SELECT kind=?2 AND amount_fen=?3 AND occurred_day=?4 AND name=?5 AND note=?6 FROM operations o JOIN entries e ON e.id=o.result_id JOIN categories c ON c.id=e.category_id WHERE operation_id=?1",args,|r|r.get::<_,bool>(0)).optional()?;
+        match same {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(rusqlite::Error::InvalidQuery),
+            None => {}
+        }
+        tx.execute("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note) VALUES(?1,?2,?3,?4,(SELECT id FROM categories WHERE direction=?2 AND name=?5 AND active=1),?6)",args)?;
+        tx.execute(
+            "INSERT INTO operations(operation_id,result_id) VALUES(?1,?1)",
+            [id],
+        )?;
+        tx.execute("UPDATE ledger_meta SET revision=revision+1", [])?;
+        tx.commit()
+    }
+    fn recent(&self) -> rusqlite::Result<Vec<Entry>> {
+        let mut q=self.0.prepare("SELECT kind='income',occurred_day,name,amount_fen,note FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL ORDER BY occurred_day DESC,e.id DESC LIMIT 100")?;
+        q.query_map([], |r| {
+            Ok(Entry {
+                income: r.get(0)?,
+                day: r.get(1)?,
+                category: r.get(2)?,
+                fen: r.get(3)?,
+                note: r.get(4)?,
+            })
+        })?
+        .collect()
+    }
+}
+use std::sync::mpsc::{self, Receiver, SyncSender};
+pub type Reply = Receiver<Result<Vec<Entry>>>;
+type Request = (Option<(String, Entry)>, mpsc::Sender<Result<Vec<Entry>>>);
+pub struct Worker(SyncSender<Request>, std::thread::JoinHandle<()>);
+impl Worker {
+    pub fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel::<Request>(8);
+        let join = std::thread::Builder::new()
+            .name("ledger".into())
+            .spawn(move || {
+                let mut db = Ledger::open(&path);
+                for (write, respond) in rx {
+                    let result = match &mut db {
+                        Err(err) => Err(err.clone()),
+                        Ok(db) => (|| {
+                            if let Some((id, e)) = write {
+                                db.save(&id, &e)?;
+                            }
+                            db.recent()
+                        })()
+                        .map_err(|e| e.to_string()),
+                    };
+                    let _ = respond.send(result);
+                }
+            })?;
+        Ok(Self(tx, join))
+    }
+    /// Drain accepted requests and close SQLite. Call off the UI thread.
+    pub fn shutdown(self) -> std::thread::Result<()> {
+        drop(self.0);
+        self.1.join()
+    }
+    pub fn request(&self, write: Option<(String, Entry)>) -> Result<Reply> {
+        let (tx, rx) = mpsc::channel();
+        self.0.try_send((write, tx)).map_err(|e| e.to_string())?;
+        Ok(rx)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +154,36 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+    #[test]
+    fn persist_retry_and_rollback() {
+        let p = temp();
+        let e = Entry {
+            income: false,
+            day: "2024-02-29".into(),
+            category: "餐饮".into(),
+            fen: 29,
+            note: "午餐 🍜".into(),
+        };
+        {
+            let mut db = Ledger::open(&p).unwrap();
+            db.save("a", &e).unwrap();
+            db.save("a", &e).unwrap();
+            let mut bad = e.clone();
+            bad.fen = 30;
+            assert!(db.save("a", &bad).is_err());
+            bad.day = "2023-02-29".into();
+            assert!(db.save("b", &bad).is_err());
+            assert!(db.save(" ", &e).is_err());
+            assert_eq!(db.revision().unwrap(), 1);
+        }
+        let worker = Worker::start(p.clone()).unwrap();
+        assert_eq!(
+            worker.request(None).unwrap().recv().unwrap().unwrap(),
+            vec![e]
+        );
+        worker.shutdown().unwrap();
+        std::fs::remove_file(p).unwrap();
     }
     #[test]
     fn init_and_reopen() {
