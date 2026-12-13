@@ -265,10 +265,18 @@ fn main() {
     let owner = if probe {
         None
     } else {
-        std::env::var_os("LOCALAPPDATA")
+        // Never silently switch ledgers when a configured directory is inaccessible.
+        std::env::var_os("EXPENSES_DATA_DIR")
             .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("LOCALAPPDATA").map(|p| {
+                    std::path::PathBuf::from(p)
+                        .join("ExpensesTrack")
+                        .join("data")
+                })
+            })
             .filter(|p| p.is_absolute())
-            .and_then(|p| Worker::start(p.join("ExpensesTrack/data/ledger.sqlite3")).ok())
+            .and_then(|p| Worker::start(p.join("ledger.sqlite3")).ok())
             .map(std::sync::Arc::new)
     };
     let worker = owner.clone();
@@ -301,7 +309,7 @@ fn main() {
                         status: if probe {
                             "验证模式 · 不写入账本"
                         } else {
-                            "账本不可用，请检查本地应用数据目录"
+                            "账本不可用，请检查 EXPENSES_DATA_DIR 或 LOCALAPPDATA 是否为有效绝对路径"
                         }
                         .into(),
                         draft: None,

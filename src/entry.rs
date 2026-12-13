@@ -157,6 +157,8 @@ impl Desktop {
                                 "done",
                                 if self.preview() {
                                     "结束预览"
+                                } else if self.worker.is_none() {
+                                    "账本不可用"
                                 } else if self.busy {
                                     "处理中…"
                                 } else {
@@ -173,7 +175,7 @@ impl Desktop {
                                     this.close_entry(w, cx);
                                     return;
                                 }
-                                if this.busy {
+                                if this.busy || this.worker.is_none() {
                                     return;
                                 }
                                 let Some(d) = this.draft.as_ref() else { return };

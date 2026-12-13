@@ -124,7 +124,7 @@ impl Worker {
                 // Hold the sidecar handle for the connection lifetime. A crash releases the OS lock.
                 let guard = (|| -> Result<std::fs::File> {
                     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                        std::fs::create_dir_all(parent).map_err(|_| "无法创建账本目录")?;
+                        std::fs::create_dir_all(parent).map_err(|err|format!("无法创建账本目录：{}。{}。可通过 EXPENSES_DATA_DIR 指定可写的绝对目录。",parent.display(),err))?;
                     }
                     let lock = std::fs::OpenOptions::new()
                         .read(true)
@@ -256,6 +256,26 @@ mod tests {
         reopened.shutdown().unwrap();
         std::fs::remove_file(p.with_extension("lock")).unwrap();
         std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn nested_directory_creation_and_collision() {
+        let root = temp();
+        let dir = root.join("账本").join("data");
+        let path = dir.join("ledger.sqlite3");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("账本"), b"keep").unwrap();
+        let w = Worker::start(path.clone()).unwrap();
+        let Err(Failure::Unavailable(msg)) = w.request(None).unwrap().recv().unwrap() else {
+            panic!("expected directory error")
+        };
+        assert!(msg.contains(&dir.display().to_string()));
+        w.shutdown().unwrap();
+        assert_eq!(std::fs::read(root.join("账本")).unwrap(), b"keep");
+        std::fs::remove_file(root.join("账本")).unwrap();
+        let w = Worker::start(path).unwrap();
+        assert!(w.request(None).unwrap().recv().unwrap().unwrap().is_empty());
+        w.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn init_and_reopen() {
