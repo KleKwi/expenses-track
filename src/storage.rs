@@ -311,8 +311,11 @@ impl Worker {
 mod tests {
     use super::*;
     pub(super) fn temp() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT_DB: AtomicUsize = AtomicUsize::new(0);
         std::env::temp_dir().join(format!(
-            "expenses-{}-{}.db",
+            "expenses-{}-{}-{}.db",
+            NEXT_DB.fetch_add(1, Ordering::Relaxed),
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
