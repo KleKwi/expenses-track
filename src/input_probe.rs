@@ -3,6 +3,16 @@ use expenses_track::money::Money;
 use gpui::{prelude::*, *};
 use gpui_widgets::TextInput;
 
+// gpui-widgets 0.4.0 rejects caret bounds when the shaped placeholder
+// differs from the empty buffer. Keep hints outside the editable text.
+fn ime_input(cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(cx).on_change(|_, window, _| {
+        // Composition updates arrive before the new line is painted.
+        // Re-query the active input handler after layout, in window coordinates.
+        window.on_next_frame(|window, _| window.invalidate_character_coordinates());
+    })
+}
+
 pub struct InputProbe {
     amount: Entity<TextInput>,
     note: Entity<TextInput>,
@@ -11,8 +21,8 @@ pub struct InputProbe {
 impl InputProbe {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            amount: cx.new(|cx| TextInput::new(cx).placeholder("35.50")),
-            note: cx.new(|cx| TextInput::new(cx).placeholder("试试中文输入、选词与粘贴")),
+            amount: cx.new(ime_input),
+            note: cx.new(ime_input),
             result: String::new(),
         }
     }
@@ -27,9 +37,9 @@ impl Render for InputProbe {
             .bg(rgb(theme::SURFACE))
             .rounded(px(theme::RADIUS))
             .child("输入验证 · 不写入账本")
-            .child("金额（元）")
+            .child("金额（元） · 例如 35.50")
             .child(self.amount.clone())
-            .child("备注")
+            .child("备注 · 试试中文输入、选词与粘贴")
             .child(self.note.clone())
             .child(
                 div()
