@@ -114,7 +114,26 @@ impl Worker {
         let join = std::thread::Builder::new()
             .name("ledger".into())
             .spawn(move || {
-                let mut db = Ledger::open(&path);
+                // Hold the sidecar handle for the connection lifetime. A crash releases the OS lock.
+                let guard = (|| -> Result<std::fs::File> {
+                    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        std::fs::create_dir_all(parent).map_err(|_| "无法创建账本目录")?;
+                    }
+                    let lock = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .open(path.with_extension("lock"))
+                        .map_err(|_| "无法打开账本锁文件")?;
+                    lock.try_lock()
+                        .map_err(|_| "账本已被占用或无法加锁，请检查其他窗口")?;
+                    Ok(lock)
+                })();
+                let mut db = guard.as_ref().map_err(Clone::clone).and_then(|_| {
+                    Ledger::open(&path)
+                        .map_err(|_| "账本无法打开，请检查文件、版本或权限".to_owned())
+                });
                 for (write, respond) in rx {
                     let result = match &mut db {
                         Err(err) => Err(err.clone()),
@@ -183,6 +202,43 @@ mod tests {
             vec![e]
         );
         worker.shutdown().unwrap();
+        std::fs::remove_file(p.with_extension("lock")).unwrap();
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn worker_excludes_other_instances_and_reopens() {
+        let p = temp();
+        let first = Worker::start(p.clone()).unwrap();
+        let entry = Entry {
+            income: true,
+            day: "2026-12-13".into(),
+            category: "工资".into(),
+            fen: 1234,
+            note: "测试".into(),
+        };
+        let write = Some(("test-1".to_owned(), entry.clone()));
+        for _ in 0..2 {
+            assert_eq!(
+                first
+                    .request(write.clone())
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap(),
+                vec![entry.clone()]
+            );
+        }
+        let second = Worker::start(p.clone()).unwrap();
+        assert!(second.request(None).unwrap().recv().unwrap().is_err());
+        second.shutdown().unwrap();
+        first.shutdown().unwrap();
+        let reopened = Worker::start(p.clone()).unwrap();
+        assert_eq!(
+            reopened.request(None).unwrap().recv().unwrap().unwrap(),
+            vec![entry]
+        );
+        reopened.shutdown().unwrap();
+        std::fs::remove_file(p.with_extension("lock")).unwrap();
         std::fs::remove_file(p).unwrap();
     }
     #[test]
