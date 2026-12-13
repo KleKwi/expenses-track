@@ -23,7 +23,32 @@ mod tests {
     }
 }
 use expenses_track::storage::{Change, Failure, Row, Worker};
+use expenses_track::storage::{EXPENSE, Filter, INCOME};
+use gpui_widgets::{DatePicker, Select, TextInput};
+struct Filters {
+    keyword: Entity<TextInput>,
+    dates: [Option<(i32, u32, u32)>; 2],
+    months: [Option<(i32, u32)>; 2],
+    menu: Option<usize>,
+    category: usize,
+    kind: usize,
+}
+impl Filters {
+    fn new(cx: &mut Context<Desktop>) -> Self {
+        Self {
+            keyword: cx.new(input::ime_input),
+            dates: [None; 2],
+            months: [None; 2],
+            menu: None,
+            category: 0,
+            kind: 0,
+        }
+    }
+}
 struct Desktop {
+    filters: Filters,
+    applied: Filter,
+    pages: usize,
     worker: Option<std::sync::Arc<Worker>>,
     rows: Vec<Row>,
     busy: bool,
@@ -48,7 +73,7 @@ impl Desktop {
         let Some(worker) = self.worker.as_ref() else {
             return;
         };
-        let Ok(reply) = worker.request(write) else {
+        let Ok(reply) = worker.query(write, self.applied.clone()) else {
             self.worker = None;
             self.status = "账本暂不可用，请重新启动".into();
             cx.notify();
@@ -58,7 +83,7 @@ impl Desktop {
         self.status = if saving {
             "正在保存…"
         } else {
-            "正在打开账本…"
+            "正在查询账本…"
         }
         .into();
         cx.notify();
@@ -68,26 +93,33 @@ impl Desktop {
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok(Ok(rows)) => {
+                    Ok(Ok(mut result)) => {
                         this.uncertain = false;
-                        this.rows = rows;
+                        this.pages = result.pages();
+                        this.applied.page = result.page;
+                        this.rows = std::mem::take(&mut result.rows);
                         if saving {
                             this.draft = None;
                             this.page = Page::Ledger;
-                            this.status = if deleting {
-                                "已删除"
-                            } else {
-                                "已保存 · 按交易日期显示最近 100 笔"
-                            }
-                            .into()
-                        } else {
-                            this.status = if this.rows.is_empty() {
-                                "暂无交易记录"
-                            } else {
-                                "按交易日期显示最近 100 笔"
-                            }
-                            .into()
                         }
+                        let prefix = if deleting {
+                            "已删除 · "
+                        } else if saving {
+                            "已保存 · "
+                        } else {
+                            ""
+                        };
+                        let yuan = |n: i128| format!("¥{}.{:02}", n / 100, n % 100);
+                        this.status = if result.count == 0 {
+                            format!("{prefix}暂无匹配记录，可清空筛选")
+                        } else {
+                            format!(
+                                "{prefix}共 {} 笔　收入 {}　支出 {}",
+                                result.count,
+                                yuan(result.income),
+                                yuan(result.expense)
+                            )
+                        };
                     }
                     Ok(Err(Failure::Conflict)) => {
                         this.uncertain = false;
@@ -119,6 +151,136 @@ impl Desktop {
             });
         })
         .detach();
+    }
+}
+impl Desktop {
+    fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
+        let mut cats = vec!["全部分类"];
+        for &name in EXPENSE.iter().chain(INCOME) {
+            if !cats.contains(&name) {
+                cats.push(name)
+            }
+        }
+        let f = &self.filters;
+        let mut bar = div().flex().flex_wrap().gap_2().items_center();
+        for i in 0..2 {
+            let date = DatePicker::new(if i == 0 { "from" } else { "until" }, f.dates[i])
+                .month(f.months[i])
+                .open(f.menu == Some(i))
+                .allow_clear(true)
+                .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
+                    if *b {
+                        s.filters.menu = Some(i)
+                    } else if s.filters.menu == Some(i) {
+                        s.filters.menu = None
+                    }
+                    cx.notify()
+                }))
+                .on_month_change(cx.listener(move |s, m: &(i32, u32), _, cx| {
+                    s.filters.months[i] = Some(*m);
+                    cx.notify()
+                }))
+                .on_change(cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
+                    s.filters.dates[i] = *d;
+                    s.filters.menu = None;
+                    cx.notify()
+                }));
+            bar = bar
+                .child(if i == 0 { "从" } else { "至" })
+                .child(div().w(px(158.)).child(date));
+        }
+        for (i, labels, index) in [
+            (2, vec!["全部收支", "支出", "收入"], f.kind),
+            (3, cats.clone(), f.category),
+        ] {
+            let select = Select::new(if i == 2 { "kind" } else { "category" }, labels, index)
+                .open(f.menu == Some(i))
+                .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
+                    if *b {
+                        s.filters.menu = Some(i)
+                    } else if s.filters.menu == Some(i) {
+                        s.filters.menu = None
+                    }
+                    cx.notify()
+                }))
+                .on_select(cx.listener(move |s, n: &usize, _, cx| {
+                    if i == 2 {
+                        s.filters.kind = *n
+                    } else {
+                        s.filters.category = *n
+                    }
+                    s.filters.menu = None;
+                    cx.notify()
+                }));
+            bar = bar.child(div().w(px(125.)).child(select));
+        }
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child("备注")
+            .child(div().w(px(200.)).child(f.keyword.clone()));
+        for (i, label) in ["查询", "清空", "上一页", "下一页"].into_iter().enumerate() {
+            let cats = cats.clone();
+            let disabled = self.busy
+                || self.worker.is_none()
+                || i == 2 && self.applied.page == 0
+                || i == 3 && self.applied.page + 1 >= self.pages;
+            if i == 3 {
+                actions = actions.child(format!("{} / {}", self.applied.page + 1, self.pages))
+            }
+            actions = actions.child(
+                div()
+                    .id(("filter-action", i))
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(theme::SURFACE))
+                    .text_color(rgb(if disabled { theme::MUTED } else { theme::BRAND }))
+                    .child(label)
+                    .when(!disabled, |b| {
+                        b.cursor_pointer().on_click(cx.listener(move |s, _, _, cx| {
+                            if s.busy {
+                                return;
+                            }
+                            match i {
+                                0 => {
+                                    let f = &s.filters;
+                                    let [start, end] = f.dates.map(|d| {
+                                        d.map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}"))
+                                    });
+                                    if matches!((&start,&end),(Some(a),Some(b)) if a>b) {
+                                        s.status = "开始日期不能晚于结束日期".into();
+                                        cx.notify();
+                                        return;
+                                    }
+                                    s.applied = Filter {
+                                        start,
+                                        end,
+                                        income: match f.kind {
+                                            1 => Some(false),
+                                            2 => Some(true),
+                                            _ => None,
+                                        },
+                                        category: (f.category != 0)
+                                            .then(|| cats[f.category].to_owned()),
+                                        keyword: f.keyword.read(cx).text().trim().to_owned(),
+                                        page: 0,
+                                    };
+                                }
+                                1 => {
+                                    s.filters = Filters::new(cx);
+                                    s.applied = Filter::default()
+                                }
+                                2 => s.applied.page = s.applied.page.saturating_sub(1),
+                                _ => s.applied.page += 1,
+                            }
+                            s.filters.menu = None;
+                            s.request(None, cx)
+                        }))
+                    }),
+            );
+        }
+        div().flex().flex_col().gap_2().child(bar).child(actions)
     }
 }
 impl Render for Desktop {
@@ -186,6 +348,9 @@ impl Render for Desktop {
                     .flex_col()
                     .gap_6()
                     .child(div().text_2xl().child(self.page.title()))
+                    .when(self.page == Page::Ledger && !self.preview(), |p| {
+                        p.child(self.filter_bar(cx))
+                    })
                     .child(
                         div()
                             .rounded(px(theme::RADIUS))
@@ -214,7 +379,7 @@ impl Render for Desktop {
                         |panel| {
                             panel.child(
                                 div()
-                                    .id("real-entries")
+                                    .id(("real-entries", self.applied.page))
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
@@ -339,7 +504,7 @@ fn main() {
                 cx.new(move |cx| {
                     let mut ui = Desktop {
                         worker,
-                        rows: vec![],
+                        rows: vec![],filters:Filters::new(cx),applied:Filter::default(),pages:1,
                         busy: false,
                         uncertain: false,
                         status: if probe {

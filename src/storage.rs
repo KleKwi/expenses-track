@@ -141,22 +141,81 @@ impl Ledger {
         tx.execute("UPDATE ledger_meta SET revision=revision+1", [])?;
         tx.commit()
     }
+    #[cfg(test)]
     fn recent(&self) -> rusqlite::Result<Vec<Row>> {
-        let mut q=self.0.prepare("SELECT kind='income',occurred_day,name,amount_fen,note,e.id,e.version FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL ORDER BY occurred_day DESC,e.id DESC LIMIT 100")?;
-        q.query_map([], |r| {
-            Ok(Row {
-                id: r.get(5)?,
-                version: r.get(6)?,
-                entry: Entry {
-                    income: r.get(0)?,
-                    day: r.get(1)?,
-                    category: r.get(2)?,
-                    fen: r.get(3)?,
-                    note: r.get(4)?,
-                },
-            })
-        })?
-        .collect()
+        Ok(self.search(&Filter::default())?.rows)
+    }
+    fn search(&self, f: &Filter) -> rusqlite::Result<Matches> {
+        let tx = self.0.unchecked_transaction()?;
+        let base = "FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
+AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (kind='income')=?3)
+AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
+        let args = params![
+            f.start.as_deref().unwrap_or("0001-01-01"),
+            f.end.as_deref().unwrap_or("9999-12-31"),
+            f.income,
+            f.category,
+            f.keyword
+        ];
+        let mut result = Matches::default();
+        {
+            let mut totals = tx.prepare(&format!("SELECT kind='income',amount_fen {base}"))?;
+            let mut cursor = totals.query(args)?;
+            while let Some(row) = cursor.next()? {
+                let fen = i128::from(row.get::<_, i64>(1)?);
+                if row.get::<_, bool>(0)? {
+                    result.income += fen
+                } else {
+                    result.expense += fen
+                }
+                result.count += 1;
+            }
+        }
+        result.page = f.page.min(result.pages() - 1);
+        {
+            let offset = result.page * PAGE_SIZE;
+            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,name,amount_fen,note,e.id,e.version {base} ORDER BY occurred_day DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
+            result.rows = q
+                .query_map(args, |r| {
+                    Ok(Row {
+                        id: r.get(5)?,
+                        version: r.get(6)?,
+                        entry: Entry {
+                            income: r.get(0)?,
+                            day: r.get(1)?,
+                            category: r.get(2)?,
+                            fen: r.get(3)?,
+                            note: r.get(4)?,
+                        },
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+        }
+        tx.commit()?;
+        Ok(result)
+    }
+}
+const PAGE_SIZE: usize = 30;
+#[derive(Clone, Default)]
+pub struct Filter {
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub income: Option<bool>,
+    pub category: Option<String>,
+    pub keyword: String,
+    pub page: usize,
+}
+#[derive(Default, Debug)]
+pub struct Matches {
+    pub rows: Vec<Row>,
+    pub count: usize,
+    pub page: usize,
+    pub income: i128,
+    pub expense: i128,
+}
+impl Matches {
+    pub fn pages(&self) -> usize {
+        self.count.div_ceil(PAGE_SIZE).max(1)
     }
 }
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -167,9 +226,9 @@ pub enum Failure {
     Conflict,
     Refresh,
 }
-type Response = std::result::Result<Vec<Row>, Failure>;
+type Response = std::result::Result<Matches, Failure>;
 pub type Reply = Receiver<Response>;
-type Request = (Option<Change>, mpsc::Sender<Response>);
+type Request = (Option<Change>, Filter, mpsc::Sender<Response>);
 pub struct Worker(SyncSender<Request>, std::thread::JoinHandle<()>);
 impl Worker {
     pub fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
@@ -197,13 +256,13 @@ impl Worker {
                     Ledger::open(&path)
                         .map_err(|_| "账本无法打开，请检查文件、版本或权限".to_owned())
                 });
-                for (write, respond) in rx {
+                for (write, filter, respond) in rx {
                     let result = match &mut db {
                         Err(err) => Err(Failure::Unavailable(err.clone())),
                         Ok(db) => (|| {
                             if let Some(change) = write { db.apply(change)?;
                             }
-                            db.recent().map_err(|_| Failure::Refresh)
+                            db.search(&filter).map_err(|_| Failure::Refresh)
                         })(),
                     };
                     let _ = respond.send(result);
@@ -217,8 +276,13 @@ impl Worker {
         self.1.join()
     }
     pub fn request(&self, write: Option<Change>) -> Result<Reply> {
+        self.query(write, Filter::default())
+    }
+    pub fn query(&self, write: Option<Change>, filter: Filter) -> Result<Reply> {
         let (tx, rx) = mpsc::channel();
-        self.0.try_send((write, tx)).map_err(|e| e.to_string())?;
+        self.0
+            .try_send((write, filter, tx))
+            .map_err(|e| e.to_string())?;
         Ok(rx)
     }
 }
@@ -259,7 +323,7 @@ mod tests {
         }
         let worker = Worker::start(p.clone()).unwrap();
         assert_eq!(
-            worker.request(None).unwrap().recv().unwrap().unwrap(),
+            worker.request(None).unwrap().recv().unwrap().unwrap().rows,
             vec![Row {
                 id: "a".into(),
                 version: 1,
@@ -289,7 +353,8 @@ mod tests {
                     .unwrap()
                     .recv()
                     .unwrap()
-                    .unwrap(),
+                    .unwrap()
+                    .rows,
                 vec![Row {
                     id: "test-1".into(),
                     version: 1,
@@ -313,7 +378,13 @@ mod tests {
         first.shutdown().unwrap();
         let reopened = Worker::start(p.clone()).unwrap();
         assert_eq!(
-            reopened.request(None).unwrap().recv().unwrap().unwrap(),
+            reopened
+                .request(None)
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap()
+                .rows,
             vec![Row {
                 id: "test-1".into(),
                 version: 1,
@@ -322,6 +393,50 @@ mod tests {
         );
         reopened.shutdown().unwrap();
         std::fs::remove_file(p.with_extension("lock")).unwrap();
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn filtered_pages_and_exact_totals() {
+        let p = temp();
+        let mut db = Ledger::open(&p).unwrap();
+        let mut e = Entry {
+            income: false,
+            day: "2026-01-01".into(),
+            category: "餐饮".into(),
+            fen: 29,
+            note: "面包100%_A".into(),
+        };
+        for i in 0..101 {
+            db.save(&format!("{i:03}"), &e).unwrap();
+        }
+        e.income = true;
+        e.category = "工资".into();
+        db.save("salary", &e).unwrap();
+        let mut f = Filter {
+            start: Some(e.day.clone()),
+            end: Some(e.day.clone()),
+            keyword: "面包100%_a".into(),
+            income: Some(false),
+            category: Some("餐饮".into()),
+            ..Default::default()
+        };
+        let first = db.search(&f).unwrap();
+        assert_eq!(
+            (first.count, first.pages(), first.expense, first.income),
+            (101, 4, 2929, 0)
+        );
+        assert_eq!(first.rows[0].id, "100");
+        f.page = 99;
+        let last = db.search(&f).unwrap();
+        assert_eq!((last.page, last.rows.len()), (3, 11));
+        assert_eq!(last.rows.last().unwrap().id, "000");
+        f.keyword = "%X".into();
+        assert_eq!(db.search(&f).unwrap().count, 0);
+        f = Filter::default();
+        assert_eq!(db.search(&f).unwrap().income, 29);
+        f.end = Some("2025-12-31".into());
+        assert_eq!(db.search(&f).unwrap().count, 0);
+        drop(db);
         std::fs::remove_file(p).unwrap();
     }
     #[test]
@@ -385,7 +500,15 @@ mod tests {
         assert_eq!(std::fs::read(root.join("账本")).unwrap(), b"keep");
         std::fs::remove_file(root.join("账本")).unwrap();
         let w = Worker::start(path).unwrap();
-        assert!(w.request(None).unwrap().recv().unwrap().unwrap().is_empty());
+        assert!(
+            w.request(None)
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap()
+                .rows
+                .is_empty()
+        );
         w.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
