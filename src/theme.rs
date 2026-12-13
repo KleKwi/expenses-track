@@ -1,0 +1,10 @@
+pub const BG: u32 = 0xf5f7fb;
+pub const SURFACE: u32 = 0xffffff;
+pub const INK: u32 = 0x0f172a;
+pub const MUTED: u32 = 0x55657d;
+pub const LINE: u32 = 0xe2e8f0;
+pub const BRAND: u32 = 0x2457f5;
+pub const SELECTED: u32 = 0xedf2ff;
+pub const FONT: &str = "Microsoft YaHei";
+pub const SIDEBAR: f32 = 220.;
+pub const RADIUS: f32 = 8.;

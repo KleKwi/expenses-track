@@ -1,3 +1,4 @@
+mod theme;
 use expenses_track::Page;
 use gpui::{prelude::*, *};
 
@@ -28,13 +29,13 @@ impl Render for Desktop {
         let mut nav = div()
             .flex()
             .flex_col()
-            .w(px(220.))
+            .w(px(theme::SIDEBAR))
             .h_full()
             .p_4()
             .gap_2()
-            .bg(rgb(0xffffff))
+            .bg(rgb(theme::SURFACE))
             .border_r_1()
-            .border_color(rgb(0xe2e8f0))
+            .border_color(rgb(theme::LINE))
             .child(div().p_3().text_xl().child("账本 · Expenses"));
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = page == self.page;
@@ -45,11 +46,15 @@ impl Render for Desktop {
                     .h(px(44.))
                     .flex()
                     .items_center()
-                    .rounded(px(8.))
+                    .rounded(px(theme::RADIUS))
                     .cursor_pointer()
-                    .bg(rgb(if active { 0xedf2ff } else { 0xffffff }))
-                    .text_color(rgb(if active { 0x2457f5 } else { 0x55657d }))
-                    .hover(|s| s.bg(rgb(0xedf2ff)))
+                    .bg(rgb(if active {
+                        theme::SELECTED
+                    } else {
+                        theme::SURFACE
+                    }))
+                    .text_color(rgb(if active { theme::BRAND } else { theme::MUTED }))
+                    .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.page = page;
                         cx.notify();
@@ -60,9 +65,9 @@ impl Render for Desktop {
         div()
             .size_full()
             .flex()
-            .bg(rgb(0xf5f7fb))
-            .text_color(rgb(0x0f172a))
-            .font_family("Microsoft YaHei")
+            .bg(rgb(theme::BG))
+            .text_color(rgb(theme::INK))
+            .font_family(theme::FONT)
             .text_sm()
             .child(nav)
             .child(
@@ -75,8 +80,8 @@ impl Render for Desktop {
                     .child(div().text_2xl().child(self.page.title()))
                     .child(
                         div()
-                            .rounded(px(8.))
-                            .bg(rgb(0xffffff))
+                            .rounded(px(theme::RADIUS))
+                            .bg(rgb(theme::SURFACE))
                             .p_6()
                             .child(match self.page {
                                 Page::Overview => "暂无收支数据",
@@ -100,9 +105,9 @@ impl Render for Desktop {
                                             .items_center()
                                             .justify_between()
                                             .px_4()
-                                            .bg(rgb(0xffffff))
+                                            .bg(rgb(theme::SURFACE))
                                             .border_b_1()
-                                            .border_color(rgb(0xe2e8f0))
+                                            .border_color(rgb(theme::LINE))
                                             .child(sample_label(index))
                                             .child("− ¥35.50")
                                     })
