@@ -123,6 +123,8 @@ impl Render for Desktop {
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        gpui_widgets::text_input::bind_keys(cx);
+        gpui_widgets::theme::set_theme(gpui_widgets::Theme::light().with_accent(rgb(theme::BRAND)));
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
