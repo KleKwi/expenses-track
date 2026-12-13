@@ -1,0 +1,257 @@
+use crate::{Desktop, input::ime_input, theme};
+use expenses_track::money::Money;
+use gpui::{prelude::*, *};
+use gpui_widgets::{DatePicker, Modal, Select, TextInput};
+
+const EXPENSE: &[&str] = &[
+    "餐饮",
+    "交通",
+    "购物",
+    "居住",
+    "娱乐",
+    "医疗",
+    "其他",
+    "未分类",
+];
+const INCOME: &[&str] = &["工资", "其他", "未分类"];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Date,
+    Category,
+}
+#[derive(Default)]
+struct Fields {
+    income: bool,
+    category: usize,
+    date: Option<(i32, u32, u32)>,
+    month: Option<(i32, u32)>,
+    menu: Option<Menu>,
+}
+impl Fields {
+    fn categories(&self) -> &'static [&'static str] {
+        if self.income { INCOME } else { EXPENSE }
+    }
+    fn switch(&mut self, income: bool) {
+        if self.income != income {
+            self.income = income;
+            self.category = 0;
+        }
+        self.menu = None;
+    }
+    fn summary(&self, amount: &str) -> Result<String, &'static str> {
+        let fen = Money::parse_yuan(amount)?.fen();
+        let (y, m, d) = self.date.ok_or("请选择交易日期")?;
+        let kind = if self.income { "收入" } else { "支出" };
+        let category = self.categories().get(self.category).ok_or("请选择分类")?;
+        Ok(format!(
+            "{y:04}-{m:02}-{d:02} · {kind} · {category} · ¥{}.{:02}",
+            fen / 100,
+            fen % 100
+        ))
+    }
+}
+pub(super) struct Draft {
+    amount: Entity<TextInput>,
+    note: Entity<TextInput>,
+    fields: Fields,
+    restore: Option<FocusHandle>,
+    error: Option<&'static str>,
+    review: Option<String>,
+}
+impl Desktop {
+    pub(super) fn open_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft.is_none() {
+            let amount = cx.new(ime_input);
+            let restore = window.focused(cx);
+            window.focus(&amount.focus_handle(cx), cx);
+            self.draft = Some(Draft {
+                amount,
+                note: cx.new(ime_input),
+                fields: Fields::default(),
+                restore,
+                error: None,
+                review: None,
+            });
+        }
+        cx.notify();
+    }
+    fn close_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.draft.take().and_then(|d| d.restore) {
+            window.focus(&handle, cx)
+        } else {
+            window.blur(cx)
+        }
+        cx.notify();
+    }
+    pub(super) fn entry_modal(&self, cx: &mut Context<Self>) -> Modal {
+        let draft = self.draft.as_ref().unwrap();
+        let modal = Modal::new("记一笔 · 输入预览")
+            .id("entry")
+            .width(px(460.))
+            .mask_closable(false)
+            .keyboard_closable(false)
+            .closable(false);
+        let button = |id: &'static str, label: &'static str, active: bool| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .rounded(px(theme::RADIUS))
+                .px_4()
+                .py_2()
+                .bg(rgb(if active { theme::BRAND } else { theme::BG }))
+                .text_color(rgb(if active { theme::SURFACE } else { theme::INK }))
+                .child(label)
+        };
+        if let Some(summary) = draft.review.clone() {
+            return modal
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(summary)
+                        .child(format!("备注：{}", draft.note.read(cx).text()))
+                        .child("仅预览，不会保存到账本。"),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(button("back", "继续编辑", false).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                let d = this.draft.as_mut().unwrap();
+                                d.review = None;
+                                window.focus(&d.amount.focus_handle(cx), cx);
+                                cx.notify()
+                            },
+                        )))
+                        .child(
+                            button("done", "结束预览", true)
+                                .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
+                        ),
+                );
+        }
+        let f = &draft.fields;
+        let mut direction = div().flex().gap_2();
+        for (income, id, label) in [(false, "out", "支出"), (true, "in", "收入")] {
+            direction = direction.child(button(id, label, f.income == income).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.draft.as_mut().unwrap().fields.switch(income);
+                    cx.notify()
+                }),
+            ));
+        }
+        let date = DatePicker::new("entry-date", f.date)
+            .month(f.month)
+            .open(f.menu == Some(Menu::Date))
+            .allow_clear(false)
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                let f = &mut this.draft.as_mut().unwrap().fields;
+                if *open {
+                    f.menu = Some(Menu::Date)
+                } else if f.menu == Some(Menu::Date) {
+                    f.menu = None
+                }
+                cx.notify()
+            }))
+            .on_month_change(cx.listener(|this, m: &(i32, u32), _, cx| {
+                this.draft.as_mut().unwrap().fields.month = Some(*m);
+                cx.notify()
+            }))
+            .on_change(cx.listener(|this, date: &Option<(i32, u32, u32)>, _, cx| {
+                let f = &mut this.draft.as_mut().unwrap().fields;
+                f.date = *date;
+                f.menu = None;
+                cx.notify()
+            }));
+        let category = Select::new("entry-category", f.categories().iter().copied(), f.category)
+            .open(f.menu == Some(Menu::Category))
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                let f = &mut this.draft.as_mut().unwrap().fields;
+                if *open {
+                    f.menu = Some(Menu::Category)
+                } else if f.menu == Some(Menu::Category) {
+                    f.menu = None
+                }
+                cx.notify()
+            }))
+            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                let f = &mut this.draft.as_mut().unwrap().fields;
+                f.category = *index;
+                f.menu = None;
+                cx.notify()
+            }));
+        modal
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(direction)
+                    .child("金额（元）")
+                    .child(draft.amount.clone())
+                    .child("交易日期")
+                    .child(date)
+                    .child("分类")
+                    .child(category)
+                    .child("备注（选填）")
+                    .child(draft.note.clone())
+                    .child(
+                        div()
+                            .text_color(rgb(0xb42318))
+                            .child(draft.error.unwrap_or("")),
+                    ),
+            )
+            .footer(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button("discard", "放弃草稿", false)
+                            .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
+                    )
+                    .child(button("review", "核对输入", true).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            let d = this.draft.as_mut().unwrap();
+                            d.fields.menu = None;
+                            match d.fields.summary(d.amount.read(cx).text()) {
+                                Ok(summary) => {
+                                    d.review = Some(summary);
+                                    d.error = None
+                                }
+                                Err(error) => d.error = Some(error),
+                            }
+                            cx.notify()
+                        },
+                    ))),
+            )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::Fields;
+    #[test]
+    fn changing_direction_resets_incompatible_category() {
+        let mut f = Fields {
+            category: 6,
+            date: Some((2026, 12, 14)),
+            ..Default::default()
+        };
+        f.switch(true);
+        assert_eq!(
+            f.summary("0.29").unwrap(),
+            "2026-12-14 · 收入 · 工资 · ¥0.29"
+        );
+    }
+    #[test]
+    fn review_requires_date_and_exact_amount() {
+        let mut f = Fields::default();
+        assert!(f.summary("1").is_err());
+        f.date = Some((2026, 1, 2));
+        assert!(f.summary("1.001").is_err());
+        assert_eq!(
+            f.summary("35.5").unwrap(),
+            "2026-01-02 · 支出 · 餐饮 · ¥35.50"
+        );
+    }
+}

@@ -1,3 +1,4 @@
+mod entry;
 mod input;
 mod input_probe;
 mod theme;
@@ -22,6 +23,7 @@ mod tests {
     }
 }
 struct Desktop {
+    draft: Option<entry::Draft>,
     probe: bool,
     input: Option<Entity<input_probe::InputProbe>>,
     page: Page,
@@ -39,7 +41,18 @@ impl Render for Desktop {
             .bg(rgb(theme::SURFACE))
             .border_r_1()
             .border_color(rgb(theme::LINE))
-            .child(div().p_3().text_xl().child("账本 · Expenses"));
+            .child(div().p_3().text_xl().child("账本 · Expenses"))
+            .child(
+                div()
+                    .id("new-entry")
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS))
+                    .bg(rgb(theme::BRAND))
+                    .text_color(rgb(theme::SURFACE))
+                    .p_3()
+                    .child("＋ 记一笔")
+                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
+            );
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = page == self.page;
             nav = nav.child(
@@ -124,6 +137,9 @@ impl Render for Desktop {
                         )
                     }),
             )
+            .when(self.draft.is_some(), |root| {
+                root.child(self.entry_modal(cx))
+            })
     }
 }
 
@@ -149,6 +165,7 @@ fn main() {
             },
             |_, cx| {
                 cx.new(|cx| Desktop {
+                    draft: None,
                     input: std::env::args_os()
                         .any(|a| a == "--probe-input")
                         .then(|| cx.new(input_probe::InputProbe::new)),
