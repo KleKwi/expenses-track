@@ -685,8 +685,12 @@ mod native_ui {
     }
 
     fn with_window(test: impl FnOnce(&Worker, &Entity<Desktop>, &mut VisualTestContext)) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Parallel tests can observe the same Windows system clock tick.
+        static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "expenses-gpui-{}-{}",
+            "expenses-gpui-{}-{}-{}",
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed),
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -771,6 +775,19 @@ mod native_ui {
             });
             assert!(cx.debug_bounds("metric-1").is_none());
             click(cx, "month-1");
+            for (card, kind, income) in [("metric-2", 2, Some(true)), ("metric-0", 0, None)] {
+                click(cx, card);
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.page, Page::Ledger);
+                    assert_eq!(s.filters.kind, kind);
+                    assert_eq!(s.applied.income, income);
+                    assert_eq!(s.applied.start.as_ref(), Some(&start));
+                    assert_eq!(s.applied.end.as_ref(), Some(&end));
+                    assert!(s.rows.iter().any(|row| row.id == "in"));
+                    assert_eq!(s.rows.len(), if kind == 2 { 1 } else { 2 });
+                });
+                click(cx, "nav-0");
+            }
             click(cx, "metric-1");
             view.read_with(cx, |s, _| {
                 assert_eq!(s.page, Page::Ledger);
@@ -782,6 +799,89 @@ mod native_ui {
                 assert!(!s.busy);
             });
         });
+    }
+    #[test]
+    fn calendar_range_and_empty_filters() {
+        with_window(|worker, view, cx| {
+            for (id, day, income) in [
+                ("early", "2025-12-31", true),
+                ("match", "2026-01-01", true),
+                ("late", "2026-01-02", true),
+                ("expense", "2026-01-01", false),
+            ] {
+                worker
+                    .request(Some(Change::Create(
+                        id.into(),
+                        Entry {
+                            day: day.into(),
+                            income,
+                            fen: 100,
+                            category: "其他".into(),
+                            note: String::new(),
+                        },
+                    )))
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap();
+            }
+            click(cx, "nav-1");
+            view.update(cx, |s, cx| {
+                s.filters.months = [Some((2026, 1)), Some((2026, 1))];
+                cx.notify()
+            });
+            cx.run_until_parked();
+            click(cx, "date-0");
+            popup_click(cx, "date-0", 38., 24.);
+            view.read_with(cx, |s, _| assert_eq!(s.filters.months[0], Some((2025, 12))));
+            popup_click(cx, "date-0", 240., 24.);
+            view.read_with(cx, |s, _| assert_eq!(s.filters.months[0], Some((2026, 1))));
+            for (id, x) in [("date-0", 201.), ("date-1", 165.)] {
+                if id == "date-1" {
+                    click(cx, id);
+                }
+                popup_click(cx, id, x, 102.);
+            }
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.filters.dates, [Some((2026, 1, 2)), Some((2026, 1, 1))])
+            });
+            click(cx, "action-0");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.status, "开始日期不能晚于结束日期");
+                assert_eq!(s.rows.len(), 4);
+                assert!(s.applied.start.is_none());
+            });
+            click(cx, "date-0");
+            popup_click(cx, "date-0", 165., 102.);
+            click(cx, "select-2");
+            popup_click(cx, "select-2", 50., 87.);
+            click(cx, "action-0");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.applied.income, Some(true));
+                assert_eq!(s.rows.len(), 1);
+                assert_eq!(s.rows[0].id, "match");
+            });
+            click(cx, "select-3");
+            popup_click(cx, "select-3", 50., 55.);
+            click(cx, "action-0");
+            for id in ["action-2", "action-3"] {
+                click(cx, id);
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.applied.category.as_deref(), Some("餐饮"));
+                    assert!(s.rows.is_empty());
+                    assert_eq!((s.applied.page, s.pages), (0, 1));
+                });
+            }
+        });
+    }
+    // Widget popups have no debug selectors. Offsets are logical pixels from the trigger's bottom left.
+    fn popup_click(cx: &mut VisualTestContext, id: &'static str, x: f32, y: f32) {
+        let b = cx.debug_bounds(id).unwrap();
+        cx.simulate_click(
+            point(b.left() + px(x), b.bottom() + px(y)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
     }
     #[test]
     fn ledger_filters_and_last_page_delete() {
