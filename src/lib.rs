@@ -1,4 +1,5 @@
 pub mod money;
+pub mod storage;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {

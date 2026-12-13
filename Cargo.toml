@@ -8,6 +8,7 @@ publish = false
 gpui = "0.3.0"
 gpui-widgets = "0.4.0"
 gpui_platform = "0.3.0"
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 
 [profile.dev]
 debug = 0
