@@ -7,8 +7,11 @@ publish = false
 [dependencies]
 gpui = "0.3.0"
 gpui-widgets = "0.4.0"
-gpui_platform = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
 
 [profile.dev]
 debug = 0

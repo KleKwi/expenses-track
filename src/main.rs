@@ -203,6 +203,7 @@ impl Desktop {
                         .map(|(i, label)| {
                             div()
                                 .id(("month", i))
+                                .debug_selector(move || format!("month-{i}"))
                                 .cursor_pointer()
                                 .p_2()
                                 .text_color(rgb(theme::BRAND))
@@ -242,6 +243,7 @@ impl Desktop {
                     let b = end.clone();
                     div()
                         .id(("metric", kind))
+                        .debug_selector(move || format!("metric-{kind}"))
                         .flex_1()
                         .cursor_pointer()
                         .rounded(px(theme::RADIUS))
@@ -651,6 +653,114 @@ impl Render for Desktop {
     }
 }
 
+#[cfg(all(test, debug_assertions))]
+mod native_ui {
+    use super::*;
+    use core::prelude::v1::test;
+    use expenses_track::storage::Entry;
+    use std::sync::Arc;
+
+    fn click(cx: &mut VisualTestContext, id: &'static str) {
+        cx.run_until_parked();
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn month_navigation_and_ledger_drilldown() {
+        let dir = std::env::temp_dir().join(format!(
+            "expenses-gpui-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let worker = Arc::new(Worker::start(dir.join("test.sqlite3")).unwrap());
+        let (start, end) = worker
+            .query(
+                None,
+                Filter {
+                    month_offset: Some(0),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap()
+            .range
+            .unwrap();
+        for (id, income, fen, category) in [("out", false, 1299, "餐饮"), ("in", true, 800, "工资")]
+        {
+            let entry = Entry {
+                income,
+                fen,
+                category: category.into(),
+                day: start.clone(),
+                note: "测试".into(),
+            };
+            worker
+                .request(Some(Change::Create(id.into(), entry)))
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap();
+        }
+        {
+            let mut app = TestAppContext::single();
+            let (view, cx) = app.add_window_view(|_, cx| {
+                let mut s = Desktop {
+                    worker: Some(worker.clone()),
+                    month: 0,
+                    overview: None,
+                    rows: vec![],
+                    filters: Filters::new(cx),
+                    applied: Filter::default(),
+                    pages: 1,
+                    busy: false,
+                    uncertain: false,
+                    status: String::new(),
+                    draft: None,
+                    input: None,
+                    page: Page::Overview,
+                    probe: false,
+                };
+                s.request(None, cx);
+                s
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                let m = s.overview.as_ref().unwrap();
+                assert_eq!((m.count, m.income, m.expense), (2, 800, 1299));
+            });
+            click(cx, "month-0");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.month, -1);
+                assert_eq!(s.overview.as_ref().unwrap().count, 0);
+            });
+            assert!(cx.debug_bounds("metric-1").is_none());
+            click(cx, "month-1");
+            click(cx, "metric-1");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.page, Page::Ledger);
+                assert_eq!(s.applied.start.as_ref(), Some(&start));
+                assert_eq!(s.applied.end.as_ref(), Some(&end));
+                assert_eq!(s.applied.income, Some(false));
+                assert_eq!(s.rows.len(), 1);
+                assert_eq!(s.rows[0].id, "out");
+                assert!(!s.busy);
+            });
+            app.quit();
+        }
+        Arc::try_unwrap(worker).ok().unwrap().shutdown().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
 fn main() {
     let probe = std::env::args_os().any(|a| a == "--probe-list" || a == "--probe-input");
     let owner = if probe {
