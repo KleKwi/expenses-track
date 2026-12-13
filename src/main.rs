@@ -1,7 +1,25 @@
 use expenses_track::Page;
 use gpui::{prelude::*, *};
 
+const SAMPLE_SIZE: usize = 10_000;
+fn sample_label(index: usize) -> String {
+    format!("模拟交易 {:05}　·　餐饮", index + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SAMPLE_SIZE, sample_label};
+    #[test]
+    fn sample_labels_cover_visible_range() {
+        let labels: Vec<_> = (9998..SAMPLE_SIZE).map(sample_label).collect();
+        assert_eq!(
+            labels,
+            ["模拟交易 09999　·　餐饮", "模拟交易 10000　·　餐饮"]
+        );
+    }
+}
 struct Desktop {
+    probe: bool,
     page: Page,
 }
 
@@ -62,12 +80,38 @@ impl Render for Desktop {
                             .p_6()
                             .child(match self.page {
                                 Page::Overview => "暂无收支数据",
+                                Page::Ledger if self.probe => {
+                                    "性能验证 · 10,000 笔合成流水，不写入账本"
+                                }
                                 Page::Ledger => "暂无交易记录",
                                 Page::Assistant => "尚未配置 AI 服务",
                                 Page::Import => "暂无导入记录",
                                 Page::Settings => "个人账本 · 人民币（CNY）",
                             }),
-                    ),
+                    )
+                    .when(self.probe && self.page == Page::Ledger, |panel| {
+                        panel.child(
+                            uniform_list("sample-list", SAMPLE_SIZE, |range, _, _| {
+                                range
+                                    .map(|index| {
+                                        div()
+                                            .h(px(46.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_4()
+                                            .bg(rgb(0xffffff))
+                                            .border_b_1()
+                                            .border_color(rgb(0xe2e8f0))
+                                            .child(sample_label(index))
+                                            .child("− ¥35.50")
+                                    })
+                                    .collect()
+                            })
+                            .flex_1()
+                            .min_h_0(),
+                        )
+                    }),
             )
     }
 }
@@ -93,6 +137,7 @@ fn main() {
             |_, cx| {
                 cx.new(|_| Desktop {
                     page: Page::default(),
+                    probe: std::env::args_os().any(|a| a == "--probe-list"),
                 })
             },
         )
