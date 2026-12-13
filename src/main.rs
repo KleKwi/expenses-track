@@ -1,3 +1,4 @@
+mod input_probe;
 mod theme;
 use expenses_track::Page;
 use gpui::{prelude::*, *};
@@ -21,6 +22,7 @@ mod tests {
 }
 struct Desktop {
     probe: bool,
+    input: Option<Entity<input_probe::InputProbe>>,
     page: Page,
 }
 
@@ -94,6 +96,9 @@ impl Render for Desktop {
                                 Page::Settings => "个人账本 · 人民币（CNY）",
                             }),
                     )
+                    .when(self.page == Page::Overview, |panel| {
+                        panel.children(self.input.clone())
+                    })
                     .when(self.probe && self.page == Page::Ledger, |panel| {
                         panel.child(
                             uniform_list("sample-list", SAMPLE_SIZE, |range, _, _| {
@@ -142,7 +147,10 @@ fn main() {
                 ..Default::default()
             },
             |_, cx| {
-                cx.new(|_| Desktop {
+                cx.new(|cx| Desktop {
+                    input: std::env::args_os()
+                        .any(|a| a == "--probe-input")
+                        .then(|| cx.new(input_probe::InputProbe::new)),
                     page: Page::default(),
                     probe: std::env::args_os().any(|a| a == "--probe-list"),
                 })
