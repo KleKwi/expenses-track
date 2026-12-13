@@ -5,7 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gpui = "0.2.2"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 
 [profile.dev]
 debug = 0

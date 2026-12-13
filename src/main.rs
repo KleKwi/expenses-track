@@ -122,15 +122,15 @@ impl Render for Desktop {
 }
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
-        cx.on_window_closed(|cx| {
+    gpui_platform::application().run(|cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
             }
         })
         .detach();
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -145,8 +145,14 @@ fn main() {
                     probe: std::env::args_os().any(|a| a == "--probe-list"),
                 })
             },
-        )
-        .expect("无法创建记账窗口");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| match opening.await {
+            Ok(_) => cx.update(|cx| cx.activate(true)),
+            Err(error) => {
+                eprintln!("无法创建记账窗口: {error}");
+                cx.update(|cx| cx.quit())
+            }
+        })
+        .detach();
     });
 }
