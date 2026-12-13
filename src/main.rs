@@ -368,9 +368,12 @@ impl Desktop {
                     s.filters.menu = None;
                     cx.notify()
                 }));
-            bar = bar
-                .child(if i == 0 { "从" } else { "至" })
-                .child(div().w(px(158.)).child(date));
+            bar = bar.child(if i == 0 { "从" } else { "至" }).child(
+                div()
+                    .w(px(158.))
+                    .debug_selector(move || format!("date-{i}"))
+                    .child(date),
+            );
         }
         for (i, labels, index) in [
             (2, vec!["全部收支", "支出", "收入"], f.kind),
@@ -395,14 +398,19 @@ impl Desktop {
                     s.filters.menu = None;
                     cx.notify()
                 }));
-            bar = bar.child(div().w(px(125.)).child(select));
+            bar = bar.child(
+                div()
+                    .w(px(125.))
+                    .debug_selector(move || format!("select-{i}"))
+                    .child(select),
+            );
         }
-        let mut actions = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child("备注")
-            .child(div().w(px(200.)).child(f.keyword.clone()));
+        let mut actions = div().flex().items_center().gap_3().child("备注").child(
+            div()
+                .w(px(200.))
+                .debug_selector(|| "keyword".into())
+                .child(f.keyword.clone()),
+        );
         for (i, label) in ["查询", "清空", "上一页", "下一页"].into_iter().enumerate() {
             let cats = cats.clone();
             let disabled = self.busy
@@ -415,6 +423,7 @@ impl Desktop {
             actions = actions.child(
                 div()
                     .id(("filter-action", i))
+                    .debug_selector(move || format!("action-{i}"))
                     .p_2()
                     .rounded_md()
                     .bg(rgb(theme::SURFACE))
@@ -497,6 +506,7 @@ impl Render for Desktop {
             nav = nav.child(
                 div()
                     .id(("nav", index))
+                    .debug_selector(move || format!("nav-{index}"))
                     .px_4()
                     .h(px(44.))
                     .flex()
@@ -771,6 +781,63 @@ mod native_ui {
                 assert_eq!(s.rows[0].id, "out");
                 assert!(!s.busy);
             });
+        });
+    }
+    #[test]
+    fn ledger_filters_and_last_page_delete() {
+        with_window(|worker, view, cx| {
+            for i in 0..31 {
+                let e = Entry {
+                    income: false,
+                    fen: 100 + i,
+                    day: if i == 0 { "2026-01-01" } else { "2026-01-02" }.into(),
+                    category: if i == 1 { "交通" } else { "餐饮" }.into(),
+                    note: if i < 3 { "早餐" } else { "晚饭" }.into(),
+                };
+                worker
+                    .request(Some(Change::Create(format!("row-{i:02}"), e)))
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap();
+            }
+            click(cx, "nav-1");
+            view.read_with(cx, |s, _| assert_eq!((s.pages, s.rows.len()), (2, 30)));
+            click(cx, "date-0");
+            view.read_with(cx, |s, _| assert_eq!(s.filters.menu, Some(0)));
+            click(cx, "date-0");
+            click(cx, "select-3");
+            view.read_with(cx, |s, _| assert_eq!(s.filters.menu, Some(3)));
+            let bounds = cx.debug_bounds("select-3").unwrap();
+            cx.simulate_click(
+                point(bounds.center().x, bounds.bottom() + px(55.)),
+                Modifiers::default(),
+            );
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert_eq!(s.filters.category, 1));
+            click(cx, "keyword");
+            cx.simulate_input("早餐");
+            click(cx, "action-0");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.applied.keyword, "早餐");
+                assert_eq!(s.rows.len(), 2);
+            });
+            click(cx, "action-1");
+            click(cx, "action-3");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.applied.page, 1);
+                assert_eq!(s.rows.len(), 1);
+                assert_eq!(s.rows[0].id, "row-00");
+            });
+            click(cx, "delete-0");
+            click(cx, "done");
+            view.read_with(cx, |s, _| {
+                assert_eq!((s.applied.page, s.pages, s.rows.len()), (0, 1, 30))
+            });
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                30
+            );
         });
     }
     #[test]
