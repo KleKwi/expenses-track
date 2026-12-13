@@ -147,6 +147,18 @@ impl Ledger {
     }
     fn search(&self, f: &Filter) -> rusqlite::Result<Matches> {
         let tx = self.0.unchecked_transaction()?;
+        let mut monthly;
+        let mut result = Matches::default();
+        let f = if let Some(offset) = f.month_offset {
+            let (start,end):(String,String)=tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            result.range = Some((start.clone(), end.clone()));
+            monthly = Filter::default();
+            monthly.start = Some(start);
+            monthly.end = Some(end);
+            &monthly
+        } else {
+            f
+        };
         let base = "FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
 AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (kind='income')=?3)
 AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
@@ -157,16 +169,21 @@ AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
             f.category,
             f.keyword
         ];
-        let mut result = Matches::default();
         {
-            let mut totals = tx.prepare(&format!("SELECT kind='income',amount_fen {base}"))?;
+            let mut totals = tx.prepare(&format!(
+                "SELECT kind='income',amount_fen,name,occurred_day {base}"
+            ))?;
             let mut cursor = totals.query(args)?;
             while let Some(row) = cursor.next()? {
                 let fen = i128::from(row.get::<_, i64>(1)?);
                 if row.get::<_, bool>(0)? {
                     result.income += fen
                 } else {
-                    result.expense += fen
+                    result.expense += fen;
+                    if result.range.is_some() {
+                        *result.categories.entry(row.get(2)?).or_default() += fen;
+                        *result.daily.entry(row.get(3)?).or_default() += fen;
+                    }
                 }
                 result.count += 1;
             }
@@ -198,6 +215,7 @@ AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
 const PAGE_SIZE: usize = 30;
 #[derive(Clone, Default)]
 pub struct Filter {
+    pub month_offset: Option<i32>,
     pub start: Option<String>,
     pub end: Option<String>,
     pub income: Option<bool>,
@@ -207,6 +225,9 @@ pub struct Filter {
 }
 #[derive(Default, Debug)]
 pub struct Matches {
+    pub range: Option<(String, String)>,
+    pub categories: std::collections::BTreeMap<String, i128>,
+    pub daily: std::collections::BTreeMap<String, i128>,
     pub rows: Vec<Row>,
     pub count: usize,
     pub page: usize,
@@ -393,6 +414,50 @@ mod tests {
         );
         reopened.shutdown().unwrap();
         std::fs::remove_file(p.with_extension("lock")).unwrap();
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn overview_uses_full_month() {
+        let p = temp();
+        let mut db = Ledger::open(&p).unwrap();
+        let f = Filter {
+            month_offset: Some(0),
+            ..Default::default()
+        };
+        let (start, end) = db.search(&f).unwrap().range.unwrap();
+        let mut e = Entry {
+            income: false,
+            day: start.clone(),
+            category: "餐饮".into(),
+            fen: 29,
+            note: String::new(),
+        };
+        for i in 0..31 {
+            db.save(&format!("e{i}"), &e).unwrap();
+        }
+        e.day = end.clone();
+        e.income = true;
+        e.category = "工资".into();
+        db.save("income", &e).unwrap();
+        e.day = db
+            .search(&Filter {
+                month_offset: Some(-1),
+                ..Default::default()
+            })
+            .unwrap()
+            .range
+            .unwrap()
+            .1;
+        db.save("previous", &e).unwrap();
+        let m = db.search(&f).unwrap();
+        assert_eq!(
+            (m.count, m.expense, m.income, m.rows.len()),
+            (32, 899, 29, 30)
+        );
+        assert_eq!(m.categories["餐饮"], 899);
+        assert_eq!(m.daily[&start], 899);
+        assert_eq!(m.rows[0].day, end);
+        drop(db);
         std::fs::remove_file(p).unwrap();
     }
     #[test]

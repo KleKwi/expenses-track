@@ -46,6 +46,8 @@ impl Filters {
     }
 }
 struct Desktop {
+    month: i32,
+    overview: Option<expenses_track::storage::Matches>,
     filters: Filters,
     applied: Filter,
     pages: usize,
@@ -73,7 +75,17 @@ impl Desktop {
         let Some(worker) = self.worker.as_ref() else {
             return;
         };
-        let Ok(reply) = worker.query(write, self.applied.clone()) else {
+        let home = !saving && self.page == Page::Overview;
+        let filter = if home {
+            Filter {
+                month_offset: Some(self.month),
+                ..Default::default()
+            }
+        } else {
+            self.applied.clone()
+        };
+        self.overview = None;
+        let Ok(reply) = worker.query(write, filter) else {
             self.worker = None;
             self.status = "账本暂不可用，请重新启动".into();
             cx.notify();
@@ -93,6 +105,12 @@ impl Desktop {
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
+                    Ok(Ok(result)) if home => {
+                        self::Desktop::show_month(this, result);
+                    }
+                    Ok(Err(Failure::Refresh)) if home => {
+                        this.status = "总览读取失败，请重试".into()
+                    }
                     Ok(Ok(mut result)) => {
                         this.uncertain = false;
                         this.pages = result.pages();
@@ -154,6 +172,169 @@ impl Desktop {
     }
 }
 impl Desktop {
+    fn show_month(&mut self, m: expenses_track::storage::Matches) {
+        let (start, _) = m.range.as_ref().unwrap();
+        self.status = format!("{}　·　{} 笔", &start[..7], m.count);
+        self.overview = Some(m);
+    }
+    fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let yuan = |v: i128| {
+            format!(
+                "{}¥{}.{:02}",
+                if v < 0 { "−" } else { "" },
+                v.abs() / 100,
+                v.abs() % 100
+            )
+        };
+        let mut panel = div()
+            .id("dashboard")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div().flex().gap_4().children(
+                    ["上月", "本月", "下月", "重试"]
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| {
+                            *i != 3
+                                || self.overview.is_none() && !self.busy && self.worker.is_some()
+                        })
+                        .map(|(i, label)| {
+                            div()
+                                .id(("month", i))
+                                .cursor_pointer()
+                                .p_2()
+                                .text_color(rgb(theme::BRAND))
+                                .child(label)
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if s.busy || s.worker.is_none() {
+                                        return;
+                                    }
+                                    s.month = match i {
+                                        0 => s.month - 1,
+                                        1 => 0,
+                                        2 => s.month + 1,
+                                        _ => s.month,
+                                    };
+                                    s.request(None, cx)
+                                }))
+                        }),
+                ),
+            );
+        let Some(m) = &self.overview else {
+            return panel;
+        };
+        if m.count == 0 {
+            return panel.child(div().p_6().child("本月暂无流水，点击「记一笔」开始记录"));
+        }
+        let (start, end) = m.range.clone().unwrap();
+        panel = panel.child(
+            div().flex().gap_4().children(
+                [
+                    ("收入", m.income, 2),
+                    ("支出", m.expense, 1),
+                    ("结余", m.income - m.expense, 0),
+                ]
+                .into_iter()
+                .map(|(label, v, kind)| {
+                    let a = start.clone();
+                    let b = end.clone();
+                    div()
+                        .id(("metric", kind))
+                        .flex_1()
+                        .cursor_pointer()
+                        .rounded(px(theme::RADIUS))
+                        .p_4()
+                        .bg(rgb(theme::SURFACE))
+                        .hover(|s| s.bg(rgb(theme::SELECTED)))
+                        .child(label)
+                        .child(div().text_xl().child(yuan(v)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.busy {
+                                return;
+                            }
+                            let parse = |d: &str| {
+                                Some((
+                                    d[..4].parse().ok()?,
+                                    d[5..7].parse().ok()?,
+                                    d[8..].parse().ok()?,
+                                ))
+                            };
+                            s.filters = Filters::new(cx);
+                            s.filters.dates = [parse(&a), parse(&b)];
+                            s.filters.kind = kind;
+                            s.applied = Filter {
+                                start: Some(a.clone()),
+                                end: Some(b.clone()),
+                                income: match kind {
+                                    1 => Some(false),
+                                    2 => Some(true),
+                                    _ => None,
+                                },
+                                ..Default::default()
+                            };
+                            s.page = Page::Ledger;
+                            s.request(None, cx)
+                        }))
+                }),
+            ),
+        );
+        let mut ranks = m.categories.iter().collect::<Vec<_>>();
+        ranks.sort_by_key(|(_, v)| std::cmp::Reverse(**v));
+        let block = |title: &'static str| {
+            div()
+                .mt_4()
+                .flex_1()
+                .bg(rgb(theme::SURFACE))
+                .rounded(px(theme::RADIUS))
+                .p_4()
+                .child(title)
+        };
+        panel
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(
+                        block("支出排行")
+                            .when(ranks.is_empty(), |p| p.child("暂无支出"))
+                            .children(ranks.into_iter().map(|(name, v)| {
+                                div().mt_2().child(format!(
+                                    "{name}　{}　{}%",
+                                    yuan(*v),
+                                    (v * 100 + m.expense / 2) / m.expense
+                                ))
+                            })),
+                    )
+                    .child(
+                        block("最近交易")
+                            .min_w_0()
+                            .children(m.rows.iter().take(5).map(|e| {
+                                div().mt_2().truncate().child(format!(
+                                    "{}　{}　{}　{}",
+                                    e.day,
+                                    e.category,
+                                    yuan(if e.income {
+                                        e.fen as i128
+                                    } else {
+                                        -(e.fen as i128)
+                                    }),
+                                    e.note
+                                ))
+                            })),
+                    ),
+            )
+            .when(!m.daily.is_empty(), |p| {
+                p.child(block("每日支出").child(
+                    div().flex().flex_wrap().children(
+                        m.daily.iter().map(|(d, v)| {
+                            div().p_2().child(format!("{}日  {}", &d[8..], yuan(*v)))
+                        }),
+                    ),
+                ))
+            })
+    }
     fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
         let mut cats = vec!["全部分类"];
         for &name in EXPENSE.iter().chain(INCOME) {
@@ -254,6 +435,7 @@ impl Desktop {
                                         return;
                                     }
                                     s.applied = Filter {
+                                        month_offset: None,
                                         start,
                                         end,
                                         income: match f.kind {
@@ -326,7 +508,13 @@ impl Render for Desktop {
                     .text_color(rgb(if active { theme::BRAND } else { theme::MUTED }))
                     .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.busy {
+                            return;
+                        }
                         this.page = page;
+                        if !this.preview() && matches!(page, Page::Overview | Page::Ledger) {
+                            this.request(None, cx);
+                        }
                         cx.notify();
                     }))
                     .child(page.title()),
@@ -372,7 +560,9 @@ impl Render for Desktop {
                             ),
                     )
                     .when(self.page == Page::Overview, |panel| {
-                        panel.children(self.input.clone())
+                        panel
+                            .children(self.input.clone())
+                            .when(!self.preview(), |p| p.child(self.dashboard(cx)))
                     })
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
@@ -504,7 +694,7 @@ fn main() {
                 cx.new(move |cx| {
                     let mut ui = Desktop {
                         worker,
-                        rows: vec![],filters:Filters::new(cx),applied:Filter::default(),pages:1,
+                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),pages:1,
                         busy: false,
                         uncertain: false,
                         status: if probe {
