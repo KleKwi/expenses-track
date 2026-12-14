@@ -221,6 +221,62 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    fn failed_second_row_restart_and_double_submit() {
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let batch = Batch {
+            id: "restart-test".into(),
+            revision: 0,
+            rows: (1..=3)
+                .map(|line| Posting {
+                    line,
+                    event: None,
+                    account: "wechat:pay".into(),
+                    external_id: line.to_string(),
+                    action: Ok(Entry {
+                        income: false,
+                        day: "2026-01-01".into(),
+                        fen: 100 + line,
+                        category: "交通".into(),
+                        note: String::new(),
+                    }),
+                })
+                .collect(),
+        };
+        db.0.execute_batch("CREATE TEMP TRIGGER fail_second BEFORE INSERT ON import_rows WHEN NEW.source_line=2 AND (SELECT count(*) FROM import_rows)=1 BEGIN SELECT RAISE(ABORT,'injected second row'); END;").unwrap();
+        assert!(
+            db.post_batch(&batch)
+                .unwrap_err()
+                .contains("injected second row")
+        );
+        drop(db);
+        let db = Ledger::open(&path).unwrap();
+        assert_eq!(db.revision().unwrap(), 0);
+        for table in ["entries", "import_batches", "import_rows"] {
+            assert_eq!(
+                db.0.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+        drop(db);
+        let worker = crate::storage::Worker::start(path.clone()).unwrap();
+        let first = worker.post_batch(batch.clone()).unwrap();
+        let second = worker.post_batch(batch.clone()).unwrap();
+        drop(first); // Simulate a lost acknowledgement.
+        assert_eq!(second.recv().unwrap().unwrap(), Receipt::Replayed);
+        worker.shutdown().unwrap();
+        let mut db = Ledger::open(&path).unwrap();
+        assert_eq!(db.batch_rows(&batch.id).unwrap(), batch.rows);
+        assert_eq!(db.post_batch(&batch).unwrap(), Receipt::Replayed);
+        assert_eq!(db.revision().unwrap(), 1);
+        assert_eq!(db.recent().unwrap().len(), 3);
+        drop(db);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn atomic_batch_and_exact_replay() {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();
