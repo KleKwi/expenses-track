@@ -662,7 +662,7 @@ impl Render for Desktop {
                                     .overflow_y_scroll()
                                     .children(self.rows.iter().enumerate().map(|(index, e)| {
                                         let edit = e.clone();
-                                        let delete = e.clone();
+                                        let delete = e.clone();let parent=e.clone();
                                         div()
                                             .flex()
                                             .items_center()
@@ -680,9 +680,8 @@ e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
                                                 e.fen / 100,
                                                 e.fen % 100
                                             ))
-                                            .child(
-                                                div()
-                                                    .id(("edit", index))
+.when(!e.income && e.special.is_none(),|el|el.child(div().id(("refund-row",index)).cursor_pointer().text_color(rgb(theme::BRAND)).child("记退款").on_click(cx.listener(move |this,_,w,cx|this.open_refund(&parent,w,cx)))))
+.child(div().id(("edit", index))
                                                     .debug_selector(move || format!("edit-{index}"))
                                                     .cursor_pointer()
                                                     .text_color(rgb(theme::BRAND))

@@ -3,7 +3,7 @@ use expenses_track::money::Money;
 use gpui::{prelude::*, *};
 use gpui_widgets::{DatePicker, Modal, Select, TextInput};
 
-use expenses_track::storage::{Catalog, Change, Entry, Row};
+use expenses_track::storage::{Catalog, Change, Entry, Row, Special};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Date,
@@ -11,6 +11,7 @@ enum Menu {
 }
 #[derive(Default)]
 struct Fields {
+    special: Option<Special>,
     choices: [Vec<String>; 2],
     income: bool,
     category: usize,
@@ -31,7 +32,17 @@ impl Fields {
     fn categories(&self) -> &[String] {
         &self.choices[self.income as usize]
     }
+    fn category_name(&self) -> Result<&str, &'static str> {
+        if self.special == Some(Special::Transfer) {
+            return Ok("");
+        }
+        self.categories()
+            .get(self.category)
+            .map(String::as_str)
+            .ok_or("请选择分类")
+    }
     fn switch(&mut self, income: bool) {
+        self.special = None;
         if self.income != income {
             self.income = income;
             self.category = 0;
@@ -41,8 +52,16 @@ impl Fields {
     fn summary(&self, amount: &str) -> Result<String, &'static str> {
         let fen = Money::parse_yuan(amount)?.fen();
         let (y, m, d) = self.date.ok_or("请选择交易日期")?;
-        let kind = if self.income { "收入" } else { "支出" };
-        let category = self.categories().get(self.category).ok_or("请选择分类")?;
+        let kind = self
+            .special
+            .as_ref()
+            .map_or(if self.income { "收入" } else { "支出" }, Special::label);
+        let category = match &self.special {
+            Some(Special::Transfer) => "不计入收支".to_owned(),
+            Some(Special::Refund(None)) => format!("{}（未关联原单）", self.category_name()?),
+            Some(Special::Refund(Some(id))) => format!("{}（原单 {}）", self.category_name()?, id),
+            None => self.category_name()?.to_owned(),
+        };
         Ok(format!(
             "{y:04}-{m:02}-{d:02} · {kind} · {category} · ¥{}.{:02}",
             fen / 100,
@@ -96,6 +115,30 @@ impl Desktop {
         }
         cx.notify();
     }
+    pub(super) fn open_refund(&mut self, row: &Row, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy
+            || self.draft.is_some()
+            || self.preview()
+            || row.income
+            || row.special.is_some()
+        {
+            return;
+        }
+        let mut fields = Fields::from_catalog(&self.catalog, None);
+        let Some(index) = fields
+            .categories()
+            .iter()
+            .position(|name| name == &row.category)
+        else {
+            self.status = "请先启用原支出分类，再记关联退款".into();
+            cx.notify();
+            return;
+        };
+        fields.category = index;
+        fields.special = Some(Special::Refund(Some(row.id.clone())));
+        self.open_entry(w, cx);
+        self.draft.as_mut().unwrap().fields = fields;
+    }
     pub(super) fn open_row(
         &mut self,
         row: &Row,
@@ -106,11 +149,7 @@ impl Desktop {
         if self.busy || self.draft.is_some() || self.preview() {
             return;
         }
-        if row.special.is_some() && !deleting {
-            self.status = "暂不支持编辑退款或内部转账".into();
-            cx.notify();
-            return;
-        }
+
         self.fill_entry(&row.entry, Some(row), deleting, w, cx);
     }
     pub(super) fn open_ai_draft(
@@ -135,13 +174,14 @@ impl Desktop {
     ) {
         let mut fields = Fields {
             income: row.income,
+            special: original.and_then(|r| r.special.clone()),
             ..Fields::from_catalog(&self.catalog, original)
         };
         let Some(category) = fields
             .categories()
             .iter()
             .position(|x| *x == row.category)
-            .or_else(|| deleting.then_some(0))
+            .or_else(|| (deleting || fields.special == Some(Special::Transfer)).then_some(0))
         else {
             self.status = "无法识别原分类".into();
             cx.notify();
@@ -326,14 +366,22 @@ impl Desktop {
                                 let e = Entry {
                                     income: f.income,
                                     day: format!("{y:04}-{m:02}-{day:02}"),
-                                    category: f.categories()[f.category].clone(),
+                                    category: f
+                                        .category_name()
+                                        .expect("核对时已验证分类")
+                                        .to_owned(),
                                     fen: amount.fen(),
                                     note: d.note.read(cx).text().to_owned(),
                                 };
                                 this.request(
                                     Some(match d.original.clone() {
                                         Some(row) => Change::Replace(row, e),
-                                        None => Change::Create(d.operation.clone(), e),
+                                        None => match f.special.clone() {
+                                            Some(event) => {
+                                                Change::CreateSpecial(d.operation.clone(), e, event)
+                                            }
+                                            None => Change::Create(d.operation.clone(), e),
+                                        },
                                     }),
                                     cx,
                                 );
@@ -343,14 +391,35 @@ impl Desktop {
         }
         let f = &draft.fields;
         let mut direction = div().flex().gap_2();
-        for (income, id, label) in [(false, "out", "支出"), (true, "in", "收入")] {
-            direction = direction.child(button(id, label, f.income == income).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.draft.as_mut().unwrap().fields.switch(income);
-                    cx.notify()
-                }),
-            ));
+        if let Some(event) = f
+            .special
+            .as_ref()
+            .filter(|s| draft.original.is_some() || matches!(s, Special::Refund(Some(_))))
+        {
+            direction = direction.child(event.label());
+        } else {
+            for (income, id, label, event) in [
+                (false, "out", "支出", None),
+                (true, "in", "收入", None),
+                (false, "refund", "退款", Some(Special::Refund(None))),
+                (false, "transfer", "内部转账", Some(Special::Transfer)),
+            ] {
+                if event.is_some() && (draft.original.is_some() || draft.ai) {
+                    continue;
+                }
+                direction = direction.child(
+                    button(id, label, f.income == income && f.special == event).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let fields = &mut this.draft.as_mut().unwrap().fields;
+                            fields.switch(income);
+                            fields.special = event.clone();
+                            cx.notify()
+                        }),
+                    ),
+                );
+            }
         }
+
         let date = DatePicker::new("entry-date", f.date)
             .month(f.month)
             .open(f.menu == Some(Menu::Date))
@@ -402,8 +471,16 @@ impl Desktop {
                     .child(draft.amount.clone())
                     .child("交易日期")
                     .child(date)
-                    .child("分类")
-                    .child(category)
+                    .when(matches!(f.special, Some(Special::Refund(Some(_)))), |el| {
+                        el.child(format!(
+                            "沿用原单分类：{}",
+                            f.category_name().unwrap_or_default()
+                        ))
+                    })
+                    .when(
+                        matches!(f.special, None | Some(Special::Refund(None))),
+                        |el| el.child("分类").child(category),
+                    )
                     .child("备注（选填）")
                     .child(draft.note.clone())
                     .child(
@@ -439,7 +516,24 @@ impl Desktop {
 }
 #[cfg(test)]
 mod tests {
-    use super::Fields;
+    use super::{Fields, Special};
+    #[test]
+    fn special_review_preserves_meaning() {
+        let mut f = Fields {
+            date: Some((2026, 1, 2)),
+            special: Some(Special::Transfer),
+            ..Default::default()
+        };
+        assert!(f.summary("1").unwrap().contains("内部转账 · 不计入收支"));
+        f.special = Some(Special::Refund(None));
+        assert!(f.summary("1").is_err());
+        f.choices[0].push("餐饮".into());
+        assert!(f.summary("1").unwrap().contains("未关联原单"));
+        f.special = Some(Special::Refund(Some("order1".into())));
+        assert!(f.summary("1").unwrap().contains("原单 order1"));
+        f.switch(true);
+        assert!(f.special.is_none());
+    }
     #[test]
     fn catalog_only_retains_inactive_choice_for_its_original_row() {
         use expenses_track::storage::{Catalog, Category, Entry, Row};
