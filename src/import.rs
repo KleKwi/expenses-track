@@ -1,6 +1,61 @@
 //! Bounded container decoding. Template validation must precede posting.
 #[path = "duplicates.rs"]
 mod duplicates;
+
+/// Hash the exact source bytes, before decoding or stripping a BOM.
+#[cfg(windows)]
+pub fn statement_digest(bytes: &[u8]) -> Result<[u8; 32], &'static str> {
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+    let len = u32::try_from(bytes.len()).map_err(|_| "账单长度超出摘要计算范围")?;
+    let mut digest = [0u8; 32];
+    // SAFETY: Windows 10+ SHA-256 pseudo-handle, no secret; both buffers
+    // remain live for this synchronous call, with exact byte lengths.
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            std::ptr::null(),
+            0,
+            bytes.as_ptr(),
+            len,
+            digest.as_mut_ptr(),
+            digest.len() as u32,
+        )
+    };
+    if status < 0 {
+        return Err("账单摘要计算失败");
+    }
+    Ok(digest)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn statement_digest_matches_sha256_and_preserves_raw_bytes() {
+    for (input, expected) in [
+        (
+            b"".as_slice(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ),
+        (
+            b"abc".as_slice(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+    ] {
+        let actual = statement_digest(input)
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(actual, expected);
+    }
+    assert_ne!(
+        statement_digest(b"abc").unwrap(),
+        statement_digest(b"\xef\xbb\xbfabc").unwrap()
+    );
+    assert_ne!(
+        statement_digest(b"abc\n").unwrap(),
+        statement_digest(b"abc\r\n").unwrap()
+    );
+}
 #[path = "template.rs"]
 mod template;
 pub use duplicates::{Decision, Original, Peer, compare};
