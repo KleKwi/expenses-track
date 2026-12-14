@@ -44,6 +44,9 @@ fn upgrade_v1(db: &mut Connection, path: &Path) -> rusqlite::Result<()> {
 }
 #[path = "batch.rs"]
 mod batch;
+#[path = "history.rs"]
+mod history;
+pub use history::History;
 #[path = "preview.rs"]
 mod preview;
 pub use batch::{Batch, Posting, Receipt};
