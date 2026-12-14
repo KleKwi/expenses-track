@@ -1556,6 +1556,7 @@ dependencies = [
  "gpui-widgets",
  "gpui_platform",
  "rusqlite",
+ "serde",
  "serde_json",
  "url",
  "windows-sys 0.101.0",

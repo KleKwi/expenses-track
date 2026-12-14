@@ -4,6 +4,7 @@ mod duplicates;
 #[path = "template.rs"]
 mod template;
 pub use duplicates::{Decision, Original, Peer, compare};
+pub(crate) use template::valid_day;
 #[path = "xlsx.rs"]
 mod xlsx;
 use std::io::Read;

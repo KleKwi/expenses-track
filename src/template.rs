@@ -88,7 +88,7 @@ fn classify(fields: &[String]) -> Outcome {
         note: note.clone(),
     })
 }
-fn valid_day(s: &str) -> bool {
+pub(crate) fn valid_day(s: &str) -> bool {
     if s.len() != 10
         || !s.bytes().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {
