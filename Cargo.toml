@@ -16,7 +16,7 @@ gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Networking_WinHttp"] }
 
 [dev-dependencies]
 gpui = { version = "0.3.0", features = ["test-support"] }

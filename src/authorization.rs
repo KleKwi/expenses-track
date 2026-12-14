@@ -1,6 +1,9 @@
 //! Explicit authorization. Never serialize the key or include it in Debug.
 use crate::ai::Protocol;
 #[cfg(windows)]
+#[path = "transport.rs"]
+mod transport;
+#[cfg(windows)]
 #[path = "windows_vault.rs"]
 mod windows_vault;
 use std::sync::Arc;
