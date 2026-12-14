@@ -664,6 +664,56 @@ mod tests {
         std::fs::remove_file(p).unwrap();
     }
     #[test]
+    #[ignore = "manual NFR-01 worker latency, excludes rendering"]
+    fn worker_p95_10k() {
+        use std::time::{Duration, Instant};
+        let p = temp();
+        drop(Ledger::open(&p).unwrap());
+        let conn = rusqlite::Connection::open(&p).unwrap();
+        let current = month_range(&conn, 0).unwrap().0;
+        let previous = month_range(&conn, -1).unwrap().0;
+        let inserted = conn
+            .execute(
+                "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+            INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note)
+            SELECT printf('sample-%d',n),'expense',100,CASE WHEN n%2=0 THEN ?1 ELSE ?2 END,
+            (SELECT id FROM categories WHERE name='餐饮' AND direction='expense'),
+            CASE WHEN n%4<2 THEN '午餐' ELSE '晚餐' END FROM seq",
+                rusqlite::params![current, previous],
+            )
+            .unwrap();
+        assert_eq!(inserted, 10000);
+        drop(conn);
+        let worker = Worker::start(p.clone()).unwrap();
+        let mut results = Vec::new();
+        for mode in ["month", "keyword"] {
+            let mut samples = Vec::new();
+            for i in 0..32 {
+                let mut f = Filter::default();
+                if mode == "month" {
+                    f.month_offset = Some(-(i % 2));
+                } else {
+                    f.keyword = if i % 2 == 0 { "午餐" } else { "晚餐" }.into();
+                }
+                let start = Instant::now();
+                let m = worker.query(None, f).unwrap().recv().unwrap().unwrap();
+                let elapsed = start.elapsed();
+                assert_eq!((m.count, m.expense), (5000, 500000));
+                if i >= 2 {
+                    samples.push(elapsed);
+                }
+            }
+            samples.sort_unstable();
+            // Nearest rank: ceil(30 * 0.95) = 29.
+            println!("{mode} n=30 p95={:?} max={:?}", samples[28], samples[29]);
+            results.push(samples[28]);
+        }
+        worker.shutdown().unwrap();
+        std::fs::remove_file(p.with_extension("lock")).unwrap();
+        std::fs::remove_file(p).unwrap();
+        assert!(results.iter().all(|&d| d <= Duration::from_millis(500)));
+    }
+    #[test]
     fn overview_uses_full_month() {
         let p = temp();
         let mut db = Ledger::open(&p).unwrap();
