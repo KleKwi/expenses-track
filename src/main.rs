@@ -1,4 +1,5 @@
 mod entry;
+mod import_page;
 mod input;
 mod input_probe;
 mod theme;
@@ -46,6 +47,7 @@ impl Filters {
     }
 }
 struct Desktop {
+    import_page: import_page::ImportPage,
     month: i32,
     overview: Option<expenses_track::storage::Matches>,
     filters: Filters,
@@ -566,12 +568,18 @@ impl Render for Desktop {
                                     }
                                     Page::Ledger => self.status.as_str(),
                                     Page::Assistant => "尚未配置 AI 服务",
-                                    Page::Import => "暂无导入记录",
+                                    Page::Import if self.import_page.message.is_empty() => {
+                                        "支持账本流水-v1 模板 · 文件仅在本机处理"
+                                    }
+                                    Page::Import => self.import_page.message.as_str(),
                                     Page::Settings => "个人账本 · 人民币（CNY）",
                                 }
                                 .to_owned(),
                             ),
                     )
+                    .when(self.page == Page::Import && !self.preview(), |p| {
+                        p.child(self.import_panel(cx))
+                    })
                     .when(self.page == Page::Overview, |panel| {
                         panel
                             .children(self.input.clone())
@@ -714,6 +722,7 @@ mod native_ui {
                     uncertain: false,
                     status: String::new(),
                     draft: None,
+                    import_page: Default::default(),
                     input: None,
                     page: Page::Overview,
                     probe: false,
@@ -1041,6 +1050,7 @@ fn main() {
                         }
                         .into(),
                         draft: None,
+                        import_page:Default::default(),
                         input: std::env::args_os()
                             .any(|a| a == "--probe-input")
                             .then(|| cx.new(input_probe::InputProbe::new)),

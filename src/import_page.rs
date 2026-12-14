@@ -1,0 +1,305 @@
+use super::{Desktop, theme};
+use expenses_track::{
+    import::{self, Outcome},
+    storage::{Preview, Status},
+};
+use gpui::{prelude::*, *};
+#[derive(Default)]
+pub(super) struct ImportPage {
+    pub message: String,
+    preview: Option<Preview>,
+    confirm: bool,
+}
+fn money(n: i128) -> String {
+    format!("¥{}.{:02}", n / 100, n % 100)
+}
+fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
+    let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
+    let bytes = import::read_limited(f)?;
+    let rows = if bytes.starts_with(b"PK\x03\x04") {
+        import::read_xlsx(bytes.as_slice())?
+    } else {
+        import::read_csv(bytes.as_slice())?
+    };
+    import::ledger_v1(&rows).map_err(str::to_owned)
+}
+fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .cursor_pointer()
+        .rounded_md()
+        .px_4()
+        .py_2()
+        .bg(rgb(theme::SELECTED))
+        .text_color(rgb(theme::BRAND))
+        .child(label)
+}
+impl Desktop {
+    fn select_file(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(worker) = self.worker.clone() else {
+            return;
+        };
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = match paths.await {
+                Ok(Ok(Some(paths))) if paths.len() == 1 => {
+                    let path = paths[0].clone();
+                    Some(
+                        cx.background_executor()
+                            .spawn(async move {
+                                let rows = decode(&path)?;
+                                worker.preview(rows)?.recv().map_err(|_| "预览线程已关闭")?
+                            })
+                            .await,
+                    )
+                }
+                Ok(Ok(_)) => None,
+                _ => Some(Err("无法打开文件选择器".into())),
+            };
+            let _ = view.update(cx, |s, cx| {
+                s.busy = false;
+                if let Some(result) = result {
+                    s.import_page = match result {
+                        Ok(p) => ImportPage {
+                            message: "核对下方交易。确认前不会写入账本。".into(),
+                            preview: Some(p),
+                            confirm: false,
+                        },
+                        Err(message) => ImportPage {
+                            message,
+                            ..Default::default()
+                        },
+                    };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn submit_import(&mut self, cx: &mut Context<Self>) {
+        if self.busy || !self.import_page.confirm {
+            return;
+        }
+        let Some(worker) = &self.worker else { return };
+        let Some(p) = &self.import_page.preview else {
+            return;
+        };
+        let t = p.totals();
+        let reply = match p.batch().and_then(|b| worker.post_batch(b)) {
+            Ok(r) => r,
+            Err(e) => {
+                self.import_page.message = e;
+                cx.notify();
+                return;
+            }
+        };
+        self.busy = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { reply.recv() });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |s, cx| {
+                s.busy = false;
+                s.import_page.confirm = false;
+                match result {
+                    Ok(Ok(_)) => {
+                        s.import_page = ImportPage {
+                            message: format!(
+                                "已入账 {} 笔 · 收入 {} · 支出 {}",
+                                t.count,
+                                money(t.income),
+                                money(t.expense)
+                            ),
+                            ..Default::default()
+                        };
+                        s.overview = None;
+                    }
+                    Ok(Err(e)) => s.import_page.message = e,
+                    Err(_) => {
+                        s.worker = None;
+                        s.import_page.message = "结果未知，请重启后核对流水，不要重复导入".into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn import_panel(&self, cx: &mut Context<Self>) -> Div {
+        let panel = div().flex().flex_col().flex_1().min_h_0().gap_3();
+        if self.busy {
+            return panel.child("正在处理…");
+        }
+        if self.worker.is_none() {
+            return panel.child("账本不可用");
+        }
+        let panel = panel.child(
+            div().flex().child(
+                button("pick-import", "选择 CSV / XLSX")
+                    .on_click(cx.listener(|s, _, _, cx| s.select_file(cx))),
+            ),
+        );
+        let Some(p) = &self.import_page.preview else {
+            return panel;
+        };
+        let t = p.totals();
+        let panel = panel.child(format!(
+            "共 {} 行 · 已选 {} 笔 · 收入 {} · 支出 {} · 待核对 {}",
+            p.items.len(),
+            t.count,
+            money(t.income),
+            money(t.expense),
+            t.pending
+        ));
+        if self.import_page.confirm {
+            return panel
+                .child("确认将选中交易写入账本？暂不支持整批撤销，建议先备份。")
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(button("cancel-import", "返回核对").on_click(cx.listener(
+                            |s, _, _, cx| {
+                                s.import_page.confirm = false;
+                                cx.notify()
+                            },
+                        )))
+                        .child(
+                            button("commit-import", "确认入账")
+                                .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx))),
+                        ),
+                );
+        }
+        panel
+            .when(t.pending == 0 && t.count > 0, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .child(
+                            button("review-import", "下一步 · 确认").on_click(cx.listener(
+                                |s, _, _, cx| {
+                                    s.import_page.confirm = true;
+                                    cx.notify()
+                                },
+                            )),
+                        ),
+                )
+            })
+            .child(
+                uniform_list(
+                    "import-lines",
+                    p.items.len(),
+                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| -> Vec<Div> {
+                        let p = s.import_page.preview.as_ref().unwrap();
+                        range
+                            .map(|i| {
+                                let item = &p.items[i];
+                                let c = &item.source;
+                                let label = match &c.state {
+                                    Outcome::Ready(e) => format!(
+                                        "{} {} {} {} {}",
+                                        e.day,
+                                        if e.income { "收入" } else { "支出" },
+                                        money(e.fen.into()),
+                                        e.category,
+                                        e.note
+                                    ),
+                                    _ => String::new(),
+                                };
+                                let peer = item
+                                    .counterpart
+                                    .as_ref()
+                                    .map(|e| {
+                                        format!(
+                                            " · 对照 {} {} {} {}",
+                                            e.day,
+                                            money(e.fen.into()),
+                                            e.category,
+                                            e.note
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                div()
+                                    .h(px(78.))
+                                    .bg(rgb(theme::SURFACE))
+                                    .px_3()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().truncate().child(format!(
+                                                "第 {} 行 · {} {}",
+                                                c.line, c.external_id, label
+                                            )))
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_color(rgb(theme::MUTED))
+                                                    .child(format!("{}{}", item.reason, peer)),
+                                            ),
+                                    )
+                                    .children(
+                                        [true, false]
+                                            .into_iter()
+                                            .filter(|keep| {
+                                                !*keep
+                                                    || matches!(
+                                                        item.status,
+                                                        Status::New | Status::Possible
+                                                    )
+                                            })
+                                            .map(|keep| {
+                                                div()
+                                                    .id((if keep { "keep" } else { "skip" }, i))
+                                                    .cursor_pointer()
+                                                    .p_2()
+                                                    .rounded_md()
+                                                    .bg(rgb(if item.selected() == Some(keep) {
+                                                        theme::SELECTED
+                                                    } else {
+                                                        theme::SURFACE
+                                                    }))
+                                                    .child(if keep { "保留" } else { "跳过" })
+                                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                                        if !s.busy {
+                                                            if let Some(p) =
+                                                                s.import_page.preview.as_mut()
+                                                            {
+                                                                let _ = p.choose(i, keep);
+                                                            }
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                            }),
+                                    )
+                            })
+                            .collect()
+                    }),
+                )
+                .flex_1(),
+            )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::decode;
+    #[test]
+    fn import_sample_file() {
+        let rows = decode(std::path::Path::new("ledger-v1.csv")).unwrap();
+        assert_eq!(rows.len(), 3);
+    }
+}
