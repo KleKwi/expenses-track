@@ -9,6 +9,7 @@ use std::sync::Arc;
 enum Stage {
     Edit,
     Review(Target),
+    Restore(Target),
     Testing(Arc<()>),
     Passed(TestedService),
     Remove,
@@ -95,6 +96,20 @@ impl Desktop {
         let a = &mut self.settings;
         match (id, &a.stage) {
             ("config-back", _) => a.reset(),
+            ("config-load", Stage::Edit) => {
+                let target = WindowsVault.saved_target()?;
+                a.stage = Stage::Restore(target);
+                a.message = "请核对已保存的服务。恢复不会发送测试请求。".into();
+            }
+            ("config-restore", Stage::Restore(t)) => {
+                let mut session = Session::default();
+                WindowsVault.restore(&mut session, t.clone())?;
+                self.assistant.cancel();
+                self.assistant.active = Some((t.clone(), Arc::new(session)));
+                self.assistant.message = "已恢复授权，请在发送前核对接收方".into();
+                a.stage = Stage::Edit;
+                a.message = "已恢复系统凭据，本次会话 AI 已启用".into();
+            }
             ("config-switch", Stage::Edit) => {
                 a.protocol = if a.protocol == Protocol::Claude {
                     Protocol::OpenAi
@@ -180,7 +195,8 @@ impl Desktop {
         let row = || div().flex().gap_3();
         let back = || action("config-back", "取消");
         match &a.stage{
- Stage::Edit=>panel.child(row().child(action("config-switch",if a.protocol==Protocol::OpenAi{"OpenAI · 切换协议"}else{"Claude · 切换协议"}))).child("服务地址 · HTTPS Base URL").child(a.base.clone()).child("模型名称").child(a.model.clone()).child(row().child(action("config-review","核对目标")).child(action("config-off","关闭 AI")).child(action("config-remove","清除凭据"))),
+ Stage::Edit=>panel.child(row().child(action("config-switch",if a.protocol==Protocol::OpenAi{"OpenAI · 切换协议"}else{"Claude · 切换协议"}))).child("服务地址 · HTTPS Base URL").child(a.base.clone()).child("模型名称").child(a.model.clone()).child(row().child(action("config-review","核对目标")).child(action("config-load","读取已保存配置")).child(action("config-off","关闭 AI")).child(action("config-remove","清除凭据"))),
+ Stage::Restore(t)=>panel.child(t.destination()).child(row().child(action("config-restore","确认恢复并启用")).child(back())),
  Stage::Review(t)=>panel.child(t.destination()).child("请复制 API Key。点击测试将读取剪贴板文本作为密钥，向上述服务发送最小测试，不含账本。请注意剪贴板历史与同步风险。").child(row().child(action("config-test","粘贴密钥并授权测试")).child(back())),
  Stage::Passed(v)=>panel.child(v.target().destination()).child(row().child(action("config-session","仅本次启用")).child(action("config-save","保存凭据并启用")).child(back())),
  Stage::Testing(_)=>panel.child(back()),Stage::Remove=>panel.child(row().child(action("config-confirm","确认删除凭据")).child(back()))}

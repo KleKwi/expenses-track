@@ -68,9 +68,41 @@ impl Drop for Record {
         unsafe { CredFree(self.0.cast()) }
     }
 }
+fn saved_target(bytes: &[u8]) -> Result<Target, &'static str> {
+    use crate::ai::Protocol::*;
+    let mut fields = std::str::from_utf8(bytes)
+        .map_err(|_| INVALID)?
+        .splitn(4, '\n');
+    let route = fields.next().ok_or(INVALID)?;
+    let protocol = [OpenAi, Claude]
+        .into_iter()
+        .find(|p| p.route() == route)
+        .ok_or(INVALID)?;
+    let target = Target::new(
+        protocol,
+        fields.next().ok_or(INVALID)?,
+        fields.next().ok_or(INVALID)?,
+    )
+    .map_err(|_| INVALID)?;
+    if !bytes.starts_with(binding(&target).as_bytes()) {
+        return Err(INVALID);
+    }
+    Session::validate(fields.next().ok_or(INVALID)?)?;
+    Ok(target)
+}
 impl WindowsVault {
+    pub fn saved_target(&self) -> Result<Target, &'static str> {
+        self.read(saved_target)
+    }
     pub fn restore(&self, session: &mut Session, target: Target) -> Result<(), &'static str> {
         session.clear();
+        let key = self.read(|bytes| decode(&target, bytes))?;
+        session.enable(target, key)
+    }
+    fn read<T>(
+        &self,
+        consume: impl FnOnce(&[u8]) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
         let mut ptr = std::ptr::null_mut();
         let id = name();
         // SAFETY: valid target and output pointer. Only use the allocation on success.
@@ -91,14 +123,30 @@ impl WindowsVault {
         }
         let bytes =
             unsafe { std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize) };
-        let key = decode(&target, bytes)?;
-        session.enable(target, key)
+        consume(bytes)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ai::Protocol::*;
+    #[test]
+    fn saved_target_roundtrip_rejects_corrupt_records() {
+        for p in [OpenAi, Claude] {
+            let t = Target::new(p, "https://example.org/gateway", "模型").unwrap();
+            let blob = encode(&t, "fixture").unwrap();
+            assert_eq!(saved_target(&blob).unwrap(), t);
+            assert!(!t.destination().contains("fixture"));
+            assert!(saved_target(&blob[..blob.len() - 7]).is_err());
+        }
+        for s in [
+            "bad",
+            "/v1/messages\nhttp://example.org/v1/messages\nm\nk",
+            "/v1/messages\nhttps://example.org/v1/messages\nm\nk\nmore",
+        ] {
+            assert!(saved_target(s.as_bytes()).is_err())
+        }
+    }
     #[test]
     fn vault_blob_checks_binding_and_size() {
         let t = Target::new(OpenAi, "https://example.org", "m").unwrap();
