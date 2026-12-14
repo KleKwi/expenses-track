@@ -1,4 +1,29 @@
 mod assistant;
+fn transaction_summary(merchant: Option<&str>, note: &str) -> String {
+    match merchant {
+        Some(name) if note.is_empty() => name.to_owned(),
+        Some(name)
+            if note != name
+                && !note
+                    .strip_prefix(name)
+                    .is_some_and(|tail| tail.starts_with(" · ")) =>
+        {
+            format!("{name} · {note}")
+        }
+        _ => note.to_owned(),
+    }
+}
+#[cfg(test)]
+mod summary_tests {
+    use super::transaction_summary;
+    #[test]
+    fn transaction_summary_preserves_distinct_notes() {
+        assert_eq!(transaction_summary(None, "午餐"), "午餐");
+        assert_eq!(transaction_summary(Some("店"), ""), "店");
+        assert_eq!(transaction_summary(Some("店"), "店 · 茶"), "店 · 茶");
+        assert_eq!(transaction_summary(Some("店"), "店外取餐"), "店 · 店外取餐");
+    }
+}
 fn yuan(fen: i128) -> String {
     let n = fen.unsigned_abs();
     format!(
@@ -381,7 +406,7 @@ impl Desktop {
                                                 .label()),
                                         yuan(e.fen as i128)
                                     ),
-                                    e.note
+                                    transaction_summary(e.merchant.as_deref(), &e.note)
                                 ))
                             })),
                     ),
@@ -497,12 +522,17 @@ impl Desktop {
                     .child(select),
             );
         }
-        let mut actions = div().flex().items_center().gap_3().child("备注").child(
-            div()
-                .w(px(200.))
-                .debug_selector(|| "keyword".into())
-                .child(f.keyword.clone()),
-        );
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child("商户 / 备注")
+            .child(
+                div()
+                    .w(px(200.))
+                    .debug_selector(|| "keyword".into())
+                    .child(f.keyword.clone()),
+            );
         for (i, label) in ["查询", "清空", "上一页", "下一页"].into_iter().enumerate() {
             let cats = cats.clone();
             let disabled = self.busy
@@ -728,9 +758,10 @@ impl Render for Desktop {
                                             .bg(rgb(theme::SURFACE))
                                             .border_b_1()
                                             .border_color(rgb(theme::LINE))
-                                            .child(e.day.clone())
+                                            .child(div().flex().flex_col().flex_shrink_0().child(e.day.clone())
+                                                .children(e.occurred_time.clone().map(|time|div().text_sm().text_color(rgb(theme::MUTED)).child(time))))
                                             .child(e.category.clone())
-                                            .child(div().flex_1().truncate().child(e.note.clone()))
+                                            .child(div().flex_1().min_w_0().truncate().child(transaction_summary(e.merchant.as_deref(), &e.note)))
                                             .child(format!(
                                                 "{} ¥{}.{:02}",
 e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
