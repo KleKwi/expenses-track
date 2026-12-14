@@ -45,7 +45,80 @@ impl Drop for Temporary {
         let _ = fs::remove_file(&self.0);
     }
 }
+// Only copy data from verified tables. Never install the external schema in the live ledger.
+fn replace(db: &mut Connection, stage: &Connection, revision: i64) -> rusqlite::Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.execute(
+        "UPDATE ledger_meta SET revision=revision+1 WHERE singleton=1 AND revision=?1",
+        [revision],
+    )? != 1
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let tables = [
+        "categories",
+        "entries",
+        "operations",
+        "import_batches",
+        "import_rows",
+    ];
+    for name in tables.iter().rev() {
+        tx.execute(&format!("DELETE FROM {name}"), [])?;
+    }
+    for name in tables {
+        let mut read = stage.prepare(&format!("SELECT * FROM {name}"))?;
+        let columns = read.column_count();
+        let placeholders = vec!["?"; columns].join(",");
+        let mut insert = tx.prepare(&format!("INSERT INTO {name} VALUES({placeholders})"))?;
+        let mut cursor = read.query([])?;
+        while let Some(row) = cursor.next()? {
+            let values = (0..columns)
+                .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if insert.execute(rusqlite::params_from_iter(values))? != 1 {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+        }
+    }
+    if tx.prepare("PRAGMA foreign_key_check")?.exists([])?
+        || tx.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    tx.commit()
+}
 impl Ledger {
+    pub fn restore(&mut self, source: &Path, confirmed: &Snapshot, safety: &Path) -> Result<()> {
+        let mut input = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| "无法打开备份")?;
+        input
+            .execute_batch("PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;")
+            .map_err(|e| e.to_string())?;
+        let read = input.transaction().map_err(|e| e.to_string())?;
+        if validate(&read).as_ref().ok() != Some(confirmed) {
+            return Err("备份已变化或损坏，请重新核对".into());
+        }
+        let original = self
+            .snapshot(safety)
+            .map_err(|e| format!("无法生成安全副本：{e}"))?;
+        // An empty SQLite filename creates a private, automatically removed temporary database.
+        let mut stage = Connection::open("").map_err(|e| e.to_string())?;
+        stage
+            .execute_batch("PRAGMA trusted_schema=OFF")
+            .map_err(|e| e.to_string())?;
+        {
+            let backup =
+                rusqlite::backup::Backup::new(&read, &mut stage).map_err(|e| e.to_string())?;
+            if !matches!(backup.step(-1), Ok(rusqlite::backup::StepResult::Done)) {
+                return Err("无法暂存备份，请检查磁盘空间".into());
+            }
+        }
+        if validate(&stage).as_ref().ok() != Some(confirmed) {
+            return Err("临时账本校验失败".into());
+        }
+        replace(&mut self.0, &stage, original.revision)
+            .map_err(|e| format!("恢复未能确认，请核对账本及安全副本：{e}"))
+    }
     pub fn snapshot(&self, path: &Path) -> Result<Snapshot> {
         let token: String = self
             .0
@@ -91,6 +164,48 @@ impl Ledger {
 mod tests {
     use super::*;
     use crate::storage::{Entry, tests::temp};
+    #[test]
+    fn restore_preserves_receipts_and_rolls_back_failure() {
+        let p = temp();
+        let source = temp();
+        let safe = temp();
+        let mut db = Ledger::open(&p).unwrap();
+        let e = Entry {
+            income: false,
+            day: "2026-01-02".into(),
+            category: "餐饮".into(),
+            fen: 999,
+            note: "午饭".into(),
+        };
+        db.save("a", &e).unwrap();
+        let info = db.snapshot(&source).unwrap();
+        db.save("b", &e).unwrap();
+        assert!(db.restore(&source, &info, &source).is_err());
+        assert_eq!(db.recent().unwrap().len(), 2);
+        let mut wrong = info.clone();
+        wrong.token.clear();
+        assert!(db.restore(&source, &wrong, &safe).is_err());
+        assert!(!safe.exists());
+        db.0.execute_batch("CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END").unwrap();
+        let failed = temp();
+        let err = db.restore(&source, &info, &failed).unwrap_err();
+        assert!(err.contains("fixture"), "{err}");
+        assert_eq!(db.revision().unwrap(), 2);
+        assert_eq!(db.recent().unwrap().len(), 2);
+        db.0.execute_batch("DROP TRIGGER fail_restore").unwrap();
+        db.restore(&source, &info, &safe).unwrap();
+        assert_eq!(Snapshot::inspect(&safe).unwrap().count, 2);
+        drop(db);
+        let mut db = Ledger::open(&p).unwrap();
+        db.save("a", &e).unwrap();
+        assert_eq!(db.revision().unwrap(), 3);
+        assert_eq!(db.recent().unwrap().len(), 1);
+        assert_eq!(db.recent().unwrap()[0].fen, 999);
+        drop(db);
+        for path in [p, source, safe, failed] {
+            fs::remove_file(path).unwrap()
+        }
+    }
     #[test]
     fn wal_snapshot_is_independent_and_never_overwrites() {
         let p = temp();
