@@ -74,7 +74,10 @@ use calamine::{DataRef, Reader, Xlsx};
 
 pub fn read_xlsx(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
     const INVALID: &str = "工作表无法解析，请重新导出 XLSX";
-    let mut book = Xlsx::new(Cursor::new(check_xlsx(reader)?)).map_err(|_| INVALID)?;
+    let bytes = check_xlsx(reader)?;
+    let mut book = Xlsx::new(Cursor::new(bytes.as_slice())).map_err(|_| INVALID)?;
+    let mut wechat = false;
+    let mut decimals = None;
     let names = book.sheet_names();
     let [name] = names.as_slice() else {
         return Err("请仅保留一个账单工作表");
@@ -99,7 +102,22 @@ pub fn read_xlsx(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
         if cell.formula.is_some() {
             return Err("请将公式转换为固定值后重新导入");
         }
+        if !wechat && rows.last().is_some_and(|r| r.line != line) && wechat_header(&rows) {
+            wechat = true;
+        }
         let value = match cell.value {
+            DataRef::Int(_) | DataRef::Float(_) if wechat && col == 5 => {
+                if decimals.is_none() {
+                    decimals = Some(amounts(&bytes)?);
+                }
+                decimals
+                    .as_mut()
+                    .and_then(|map| map.remove(&line))
+                    .ok_or(INVALID)?
+            }
+            DataRef::Int(_) | DataRef::Float(_) if wechat && col == 8 => {
+                return Err("请保留微信交易单号的原始文本格式");
+            }
             DataRef::Empty => continue,
             DataRef::String(s) | DataRef::DateTimeIso(s) => s,
             DataRef::SharedString(s) if s.len() <= MAX_FIELD => s.to_owned(),
@@ -133,15 +151,201 @@ pub fn read_xlsx(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
     Ok(rows)
 }
 
+const WECHAT_HEADER: [&str; 11] = [
+    "交易时间",
+    "交易类型",
+    "交易对方",
+    "商品",
+    "收/支",
+    "金额(元)",
+    "支付方式",
+    "当前状态",
+    "交易单号",
+    "商户单号",
+    "备注",
+];
+
+fn wechat_header(rows: &[SourceRow]) -> bool {
+    rows.first()
+        .is_some_and(|r| r.line == 1 && r.fields == ["微信支付账单明细"])
+        && rows
+            .last()
+            .is_some_and(|r| r.line <= 32 && r.fields == WECHAT_HEADER)
+}
+
+// Calamine exposes numeric cells as f64. Re-read the original decimal tokens
+// from the same checked package, never deriving cents from binary floats.
+fn amounts(bytes: &[u8]) -> Result<std::collections::HashMap<usize, String>, &'static str> {
+    use quick_xml::{Reader, events::Event};
+    const BAD: &str = "无法精确读取微信金额，请重新导出原始工作簿";
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|_| BAD)?;
+    let mut index = None;
+    for i in 0..zip.len() {
+        let file = zip.by_index(i).map_err(|_| BAD)?;
+        let name = file.name().map_err(|_| BAD)?;
+        let name = name.as_ref();
+        if name.starts_with("xl/worksheets/")
+            && name.ends_with(".xml")
+            && index.replace(i).is_some()
+        {
+            return Err(BAD);
+        }
+    }
+    let sheet = zip.by_index(index.ok_or(BAD)?).map_err(|_| BAD)?;
+    let mut xml = Reader::from_reader(io::BufReader::new(sheet.take(EXPANDED)));
+    let mut buf = Vec::new();
+    let mut result = std::collections::HashMap::new();
+    let mut line = None;
+    let mut in_value = false;
+    loop {
+        match xml.read_event_into(&mut buf).map_err(|_| BAD)? {
+            Event::Start(c) if c.local_name().as_ref() == "c" => {
+                if line.is_some() {
+                    return Err(BAD);
+                }
+                let addr = c.try_get_attribute("r").map_err(|_| BAD)?.ok_or(BAD)?;
+                let addr = addr.value.as_ref();
+                if let Some(row) = addr
+                    .strip_prefix('F')
+                    .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    let n = row.parse::<usize>().map_err(|_| BAD)?;
+                    if n > MAX_ROWS {
+                        return Err(BAD);
+                    }
+                    line = Some(n);
+                }
+            }
+            Event::Start(v) if v.local_name().as_ref() == "v" => in_value = true,
+            Event::Text(text) if in_value && line.is_some() => {
+                let value = text.as_ref();
+                if value.len() > MAX_FIELD
+                    || result.insert(line.ok_or(BAD)?, value.to_owned()).is_some()
+                {
+                    return Err(BAD);
+                }
+            }
+            Event::End(e) if e.local_name().as_ref() == "v" => in_value = false,
+            Event::End(e) if e.local_name().as_ref() == "c" => line = None,
+            Event::Eof => break,
+            _ if in_value && line.is_some() => return Err(BAD),
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok(result)
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
+    let rows = read_xlsx(bytes)?;
+    if rows[0].fields.first().is_some_and(|s| s == "账本流水-v1") {
+        return super::ledger_v1(&rows).map_err(String::from);
+    }
+    let index = rows
+        .iter()
+        .position(|r| r.fields == WECHAT_HEADER)
+        .filter(|&i| wechat_header(&rows[..=i]))
+        .ok_or("请使用微信支付原始 XLSX 或账本流水-v1 模板")?;
+    let data = &rows[index + 1..];
+    if data.is_empty() {
+        return Err("没有交易记录".into());
+    }
+    Ok(data
+        .iter()
+        .map(|row| {
+            let id = row.fields.get(8).map_or("", |s| s.trim());
+            super::Candidate {
+                line: row.line,
+                // The export identifies the user by mutable nickname only.
+                account: "wechat:pay".into(),
+                external_id: id.into(),
+                state: classify(&row.fields, id),
+            }
+        })
+        .collect())
+}
+
+fn classify(fields: &[String], id: &str) -> super::Outcome {
+    use super::Outcome::*;
+    let [
+        time,
+        kind,
+        party,
+        product,
+        direction,
+        amount,
+        _,
+        status,
+        _,
+        _,
+        memo,
+    ] = fields
+    else {
+        return Invalid("微信明细列数不是 11");
+    };
+    if matches!(status.trim(), "已关闭" | "交易关闭" | "支付失败") {
+        return Skipped("交易未成功");
+    }
+    let income = match (kind.trim(), direction.trim(), status.trim()) {
+        ("商户消费" | "扫二维码付款", "支出", "支付成功") => false,
+        ("二维码收款", "收入", "已收钱" | "已存入零钱") => true,
+        _ => return Review("微信交易类型、方向或状态需核对"),
+    };
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Review("微信交易号缺失或异常");
+    }
+    let Some((day, clock)) = time.trim().split_once(' ') else {
+        return Invalid("微信交易时间无效");
+    };
+    if !super::valid_day(day) || !valid_clock(clock) {
+        return Invalid("微信交易时间无效");
+    }
+    let value = amount.trim();
+    let fen =
+        match crate::money::Money::parse_yuan(value.strip_prefix(['¥', '￥']).unwrap_or(value)) {
+            Ok(money) => money.fen(),
+            Err(e) => return Invalid(e),
+        };
+    let note = [party, product, memo]
+        .into_iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && *s != "/")
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if note.chars().count() > 200 || note.chars().any(char::is_control) {
+        return Review("微信备注过长或含控制字符");
+    }
+    Ready(crate::storage::Entry {
+        income,
+        day: day.into(),
+        fen,
+        category: "未分类".into(),
+        note,
+    })
+}
+
+fn valid_clock(clock: &str) -> bool {
+    let mut parts = clock.split(':');
+    [24, 60, 60].into_iter().all(|bound| {
+        parts.next().is_some_and(|s| {
+            s.len() == 2
+                && s.bytes().all(|b| b.is_ascii_digit())
+                && s.parse::<u8>().is_ok_and(|v| v < bound)
+        })
+    }) && parts.next().is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::read_xlsx;
     fn workbook(cell: &str) -> Vec<u8> {
-        use std::io::Write;
+        sheet_package(&format!(
+            r#"<row r="3"><c r="A3" t="inlineStr"><is><t>001</t></is></c>{cell}</row>"#
+        ))
+    }
+    fn sheet_package(rows: &str) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let sheet = format!(
-            r#"<worksheet><sheetData><row r="3"><c r="A3" t="inlineStr"><is><t>001</t></is></c>{cell}</row></sheetData></worksheet>"#
-        );
+        let sheet = format!("<worksheet><sheetData>{rows}</sheetData></worksheet>");
         for (path, xml) in [
             ("[Content_Types].xml", "<Types/>"),
             (
@@ -164,6 +368,73 @@ mod tests {
         }
         zip.finish().unwrap().into_inner()
     }
+    fn wechat(amount: &str, kind: &str, status: &str) -> Vec<u8> {
+        fn row(line: usize, values: &[&str], amount: Option<&str>) -> String {
+            let mut xml = format!(r#"<row r="{line}">"#);
+            for (i, v) in values.iter().enumerate() {
+                let col = (b'A' + i as u8) as char;
+                if let Some(n) = amount.filter(|_| i == 5) {
+                    xml.push_str(&format!(r#"<c r="F{line}"><v>{n}</v></c>"#));
+                } else {
+                    xml.push_str(&format!(
+                        r#"<c r="{col}{line}" t="inlineStr"><is><t>{v}</t></is></c>"#
+                    ));
+                }
+            }
+            xml + "</row>"
+        }
+        let data = [
+            "2026-12-01 11:11:11",
+            kind,
+            "店铺",
+            "早餐",
+            "支出",
+            "",
+            "零钱",
+            status,
+            "000012345678901234567890",
+            "商户号",
+            "/",
+        ];
+        sheet_package(
+            &(row(1, &["微信支付账单明细"], None)
+                + &row(18, &WECHAT_HEADER, None)
+                + &row(19, &data, Some(amount))),
+        )
+    }
+
+    #[test]
+    fn original_wechat_numeric_amount_and_text_id() {
+        let rows = decode(&wechat("12.30", "商户消费", "支付成功")).unwrap();
+        assert_eq!(rows[0].line, 19);
+        assert_eq!(rows[0].account, "wechat:pay");
+        assert_eq!(rows[0].external_id, "000012345678901234567890");
+        assert!(
+            matches!(&rows[0].state,super::super::Outcome::Ready(e) if e.fen==1230 && !e.income && e.day=="2026-12-01" && e.note=="店铺 · 早餐")
+        );
+    }
+
+    #[test]
+    fn original_wechat_never_rounds_or_posts_special_rows() {
+        use super::super::Outcome;
+        for amount in ["1.001", "1.00000000000000001", "1e1"] {
+            assert!(matches!(
+                decode(&wechat(amount, "商户消费", "支付成功")).unwrap()[0].state,
+                Outcome::Invalid(_)
+            ));
+        }
+        for (kind, status) in [
+            ("商户消费", "已退款"),
+            ("转账", "支付成功"),
+            ("群收款", "已存入零钱"),
+        ] {
+            assert!(matches!(
+                decode(&wechat("10.00", kind, status)).unwrap()[0].state,
+                Outcome::Review(_)
+            ));
+        }
+    }
+
     #[test]
     fn sparse_sheet() {
         let rows =

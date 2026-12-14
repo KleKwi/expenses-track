@@ -5,10 +5,13 @@ mod duplicates;
 mod template;
 pub use duplicates::{Decision, Original, Peer, compare};
 pub(crate) use template::valid_day;
+#[path = "alipay.rs"]
+pub mod alipay;
 #[path = "xlsx.rs"]
 mod xlsx;
 use std::io::Read;
 pub use template::{Candidate, Outcome, ledger_v1};
+pub use xlsx::decode as decode_workbook;
 pub use xlsx::{check_xlsx, read_xlsx};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_ROWS: usize = 50000;
