@@ -309,6 +309,111 @@ mod tests {
     use super::*;
     use crate::import::{ledger_v1, read_csv};
     #[test]
+    fn mixed_platform_manual_choices_and_replay() {
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let load = || {
+            [
+                ("alipay:demo", 19, 1000, false, None, false),
+                ("wechat:pay", 19, 1000, false, None, false),
+                (
+                    "alipay:demo",
+                    20,
+                    200,
+                    false,
+                    Some(ImportEvent::Refund(None)),
+                    true,
+                ),
+                ("wechat:pay", 20, 500, true, None, true),
+                (
+                    "wechat:pay",
+                    21,
+                    300,
+                    false,
+                    Some(ImportEvent::Transfer),
+                    true,
+                ),
+                ("alipay:demo", 21, 400, false, None, true),
+            ]
+            .into_iter()
+            .map(
+                |(account, line, fen, income, event, manual_only)| Candidate {
+                    account: account.into(),
+                    line,
+                    external_id: line.to_string(),
+                    manual_only,
+                    state: Outcome::Ready(Entry {
+                        income,
+                        fen,
+                        day: "2026-10-01".into(),
+                        category: if event == Some(ImportEvent::Transfer) {
+                            String::new()
+                        } else {
+                            "未分类".into()
+                        },
+                        note: String::new(),
+                    }),
+                    event,
+                },
+            )
+            .collect::<Vec<_>>()
+        };
+        let rows = |account: &str| {
+            load()
+                .into_iter()
+                .filter(|c| c.account == account)
+                .collect()
+        };
+        let mut ali = db.preview(rows("alipay:demo")).unwrap();
+        assert_eq!((ali.totals().count, ali.totals().pending), (1, 2));
+        ali.choose(1, true).unwrap();
+        assert!(ali.batch().is_err());
+        ali.choose(2, false).unwrap();
+        assert_eq!((ali.totals().expense, ali.totals().refunds), (800, 200));
+        let batch = ali.batch().unwrap();
+        db.post_batch(&batch).unwrap();
+        db.post_batch(&batch).unwrap();
+        let mut wx = db.preview(rows("wechat:pay")).unwrap();
+        assert_eq!(wx.items[0].status, Status::Possible);
+        assert_eq!((wx.totals().count, wx.totals().pending), (0, 3));
+        for i in 0..3 {
+            assert!(wx.batch().is_err());
+            wx.choose(i, true).unwrap();
+        }
+        let t = wx.totals();
+        assert_eq!(
+            (t.count, t.income, t.expense, t.transfers),
+            (3, 500, 1000, 300)
+        );
+        let batch = wx.batch().unwrap();
+        db.post_batch(&batch).unwrap();
+        db.post_batch(&batch).unwrap();
+        for account in ["alipay:demo", "wechat:pay"] {
+            let again = db.preview(rows(account)).unwrap();
+            assert!(
+                again.items[..2]
+                    .iter()
+                    .all(|i| i.status == Status::Existing)
+            );
+            assert_eq!(
+                again.items[2].status,
+                if account == "alipay:demo" {
+                    Status::Manual
+                } else {
+                    Status::Existing
+                }
+            );
+            assert_eq!(again.totals().count, 0);
+        }
+        assert_eq!(
+            db.0.query_row("SELECT count(*) FROM entries", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            5
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn preview_events_keep_identity() {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();
