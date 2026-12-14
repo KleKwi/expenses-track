@@ -6,7 +6,27 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::Networking::WinHttp::*;
-const NETWORK: &str = "HTTPS 请求失败或超时，请检查网络和服务地址";
+const NETWORK: &str = "HTTPS 请求失败，请检查网络和服务地址";
+const TIMEOUT: &str = "请求超时，已发送的请求可能计费，请确认后再重试";
+const LIMIT: Duration = Duration::from_secs(60);
+fn remaining(elapsed: Duration) -> Result<i32> {
+    // Zero disables a WinHTTP timeout. Reject sub-millisecond budgets instead.
+    let ms = LIMIT.saturating_sub(elapsed).as_millis() as i32;
+    (ms > 0).then_some(ms).ok_or(TIMEOUT)
+}
+fn limit_wait(req: &Handle, start: Instant) -> Result<()> {
+    let ms = remaining(start.elapsed())?;
+    // SAFETY: the caller owns a live synchronous request handle.
+    unsafe {
+        checked(WinHttpSetTimeouts(
+            req.0,
+            ms.min(5000),
+            ms.min(5000),
+            ms.min(10000),
+            ms.min(30000),
+        ))
+    }
+}
 type Result<T> = std::result::Result<T, &'static str>;
 struct Handle(*mut c_void);
 impl Drop for Handle {
@@ -18,7 +38,13 @@ impl Drop for Handle {
     }
 }
 fn checked(ok: i32) -> Result<()> {
-    (ok != 0).then_some(()).ok_or(NETWORK)
+    if ok != 0 {
+        return Ok(());
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(code) if code as u32 == ERROR_WINHTTP_TIMEOUT => Err(TIMEOUT),
+        _ => Err(NETWORK),
+    }
 }
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -35,7 +61,9 @@ fn status(code: u32) -> Result<()> {
         200 => Ok(()),
         300..=399 => Err("服务要求重定向，已停止发送"),
         401 | 403 => Err("服务拒绝授权，请检查密钥及模型权限"),
+        408 | 504 => Err(TIMEOUT),
         429 => Err("服务限流或额度不足"),
+        500..=599 => Err("服务暂时不可用，已发送的请求可能计费，请稍后再试"),
         _ => Err("服务请求失败，请检查协议、模型及服务地址"),
     }
 }
@@ -105,6 +133,7 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
             (&disabled as *const u32).cast(),
             4,
         ))?;
+        limit_wait(&req, start)?;
         checked(WinHttpSendRequest(
             req.0,
             h.as_ptr(),
@@ -114,7 +143,9 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
             len,
             0,
         ))?;
+        limit_wait(&req, start)?;
         checked(WinHttpReceiveResponse(req.0, null_mut()))?;
+        remaining(start.elapsed())?;
         let mut code = 0u32;
         let mut size = 4;
         checked(WinHttpQueryHeaders(
@@ -129,9 +160,7 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
         let mut bytes = Vec::new();
         let mut buf = [0u8; 8192];
         loop {
-            if start.elapsed() > Duration::from_secs(60) {
-                return Err(NETWORK);
-            }
+            limit_wait(&req, start)?;
             let mut n = 0;
             checked(WinHttpReadData(
                 req.0,
@@ -139,6 +168,7 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
                 buf.len() as u32,
                 &mut n,
             ))?;
+            remaining(start.elapsed())?;
             if n == 0 {
                 break;
             }
@@ -153,6 +183,23 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn total_budget_never_turns_into_an_infinite_wait() {
+        assert_eq!(remaining(Duration::ZERO), Ok(60000));
+        assert_eq!(remaining(Duration::from_millis(59999)), Ok(1));
+        for elapsed in [
+            LIMIT - Duration::from_micros(1),
+            LIMIT,
+            LIMIT + Duration::from_secs(1),
+        ] {
+            assert_eq!(remaining(elapsed), Err(TIMEOUT));
+        }
+        for code in [408, 504] {
+            assert_eq!(status(code), Err(TIMEOUT));
+        }
+        assert_ne!(status(503), status(429));
+        assert_ne!(status(503), status(400));
+    }
     #[test]
     fn transport_headers_and_status() {
         let a = headers(Protocol::OpenAi, "fixture");
