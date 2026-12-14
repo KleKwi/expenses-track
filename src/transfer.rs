@@ -350,6 +350,37 @@ mod tests {
             page: 3,
             ..Default::default()
         };
+        for (imported, expected) in [
+            (false, (1..=31).collect::<Vec<i64>>()),
+            (true, vec![i64::MAX]),
+        ] {
+            let mut scoped = filter.clone();
+            scoped.imported = Some(imported);
+            scoped.page = 0;
+            let matches = source.search(&scoped).unwrap();
+            assert_eq!(matches.count as usize, expected.len());
+            assert_eq!(
+                matches.expense,
+                expected.iter().copied().map(i128::from).sum::<i128>()
+            );
+            assert_eq!(matches.rows.len(), expected.len().min(30));
+            scoped.page = 1;
+            let last = source.search(&scoped).unwrap();
+            assert_eq!(last.page, if imported { 0 } else { 1 });
+            assert_eq!(last.rows.len(), 1);
+            let (csv, n) = source.encode_csv(scoped).unwrap();
+            assert_eq!(n as usize, expected.len());
+            let mut amounts = decode_export(&csv)
+                .unwrap()
+                .into_iter()
+                .map(|row| match row.state {
+                    Outcome::Ready(e) => e.fen,
+                    _ => panic!("导出的来源筛选结果无法回读"),
+                })
+                .collect::<Vec<_>>();
+            amounts.sort_unstable();
+            assert_eq!(amounts, expected);
+        }
         let (bytes, count) = source.encode_csv(filter).unwrap();
         assert_eq!(count, 32);
         assert!(bytes.starts_with(b"\xef\xbb\xbfexpenses-track-v1,"));
