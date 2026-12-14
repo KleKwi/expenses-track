@@ -467,7 +467,14 @@ impl Desktop {
         for (i, labels, index) in [
             (
                 2,
-                vec!["全部收支".to_owned(), "支出".into(), "收入".into()],
+                vec![
+                    "全部类型".to_owned(),
+                    "净支出".into(),
+                    "收入".into(),
+                    "仅支出".into(),
+                    "退款".into(),
+                    "内部转账".into(),
+                ],
                 f.kind,
             ),
             (3, cats.clone(), f.category),
@@ -571,6 +578,15 @@ impl Desktop {
                                         month_offset: None,
                                         start,
                                         end,
+                                        exact_kind: {
+                                            use expenses_track::storage::ExactKind::*;
+                                            match f.kind {
+                                                3 => Some(Expense),
+                                                4 => Some(Refund),
+                                                5 => Some(Transfer),
+                                                _ => None,
+                                            }
+                                        },
                                         income: match f.kind {
                                             1 => Some(false),
                                             2 => Some(true),

@@ -369,7 +369,7 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         let args = params![
             f.start.as_deref().unwrap_or("0001-01-01"),
             f.end.as_deref().unwrap_or("9999-12-31"),
-            f.income,
+            f.kind_code(),
             f.category,
             f.keyword,
             f.imported,
@@ -439,9 +439,22 @@ fn event_fields<'a>(
 }
 const FILTER_BASE: &str =
     "FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
-AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (?3=1 AND kind='income') OR (?3=0 AND kind IN ('expense','refund')))
+AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (?3=1 AND kind='income') OR (?3=0 AND kind IN ('expense','refund')) OR (?3=2 AND kind='expense') OR (?3=3 AND kind='refund') OR (?3=4 AND kind='transfer'))
 AND (?4 IS NULL OR name=?4) AND (instr(lower(note),lower(?5))>0 OR instr(lower(e.merchant),lower(?5))>0) AND (?6 IS NULL OR (e.origin='import')=?6)
 AND (?7 IS NULL OR EXISTS(SELECT 1 FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id AND ib.statement_format=?7))";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactKind {
+    Expense = 2,
+    Refund = 3,
+    Transfer = 4,
+}
+impl Filter {
+    fn kind_code(&self) -> Option<i32> {
+        self.exact_kind
+            .map(|k| k as i32)
+            .or_else(|| self.income.map(i32::from))
+    }
+}
 const PAGE_SIZE: usize = 30;
 #[derive(Clone, Default)]
 pub struct Filter {
@@ -449,6 +462,7 @@ pub struct Filter {
     pub start: Option<String>,
     pub end: Option<String>,
     pub income: Option<bool>,
+    pub exact_kind: Option<ExactKind>,
     pub category: Option<String>,
     pub keyword: String,
     pub imported: Option<bool>,

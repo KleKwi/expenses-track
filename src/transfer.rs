@@ -80,7 +80,7 @@ impl Ledger {
         if !valid_day(start) || !valid_day(end) || start > end {
             return Err("导出日期范围无效".into());
         }
-        let details = tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.income,f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code())]).map_err(sql_error)?;
+        let details = tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.kind_code(),f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code())]).map_err(sql_error)?;
         let v2 = details
             || tx
                 .prepare(&format!(
@@ -90,7 +90,7 @@ impl Ledger {
                 .exists(params![
                     start,
                     end,
-                    f.income,
+                    f.kind_code(),
                     f.category,
                     f.keyword,
                     f.imported,
@@ -112,7 +112,7 @@ impl Ledger {
                 params![
                     start,
                     end,
-                    f.income,
+                    f.kind_code(),
                     f.category,
                     f.keyword,
                     f.imported,
@@ -354,6 +354,28 @@ mod tests {
         src.save("i", &e).unwrap();
         let (data, n) = src.encode_csv(Filter::default()).unwrap();
         assert_eq!(n, 5);
+        use super::super::ExactKind::*;
+        for (kind, ids, net) in [
+            (Expense, vec!["p"], 100),
+            (Refund, vec!["r", "u"], -60),
+            (Transfer, vec!["t"], 0),
+        ] {
+            let f = Filter {
+                exact_kind: Some(kind),
+                ..Default::default()
+            };
+            let m = src.search(&f).unwrap();
+            assert_eq!((m.count, m.expense), (ids.len(), net));
+            let (bytes, count) = src.encode_csv(f).unwrap();
+            assert_eq!(count, ids.len());
+            let mut actual: Vec<_> = decode_export(&bytes)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.external_id)
+                .collect();
+            actual.sort();
+            assert_eq!(actual, ids);
+        }
         let s = String::from_utf8(data.clone()).unwrap();
         assert!(s.contains("expenses-track-v2"));
         assert_eq!(s.contains("商户,交易时间"), details);
