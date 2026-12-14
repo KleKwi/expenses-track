@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod authorization;
 pub mod import;
 pub mod money;
 pub mod storage;
