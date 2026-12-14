@@ -169,6 +169,12 @@ impl Desktop {
             return false;
         }
         // 结果未知时允许按提示重启核对，不能退回编辑或另发一笔。
+        if self.draft.is_none() && self.worker.is_some() && self.import_page.preview.is_some() {
+            self.page = super::Page::Import;
+            self.import_page.closing = true;
+            cx.notify();
+            return false;
+        }
         if self.uncertain || self.draft.as_ref().is_none_or(|d| d.deleting) {
             return true;
         }

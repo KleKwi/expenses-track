@@ -1493,6 +1493,28 @@ mod native_ui {
             click(cx, "skip-1");
             assert!(cx.debug_bounds("review-import").is_none());
             click(cx, "keep-0");
+            let close = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx)))
+            };
+            assert!(!close(cx));
+            cx.run_until_parked();
+            click(cx, "resume-preview");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 1)
+            });
+            assert!(!close(cx));
+            cx.run_until_parked();
+            click(cx, "discard-preview");
+            assert!(close(cx));
+            let FilePreview::New(p) = preview() else {
+                panic!()
+            };
+            view.update(cx, |s, cx| {
+                s.import_page.preview = Some(p);
+                cx.notify()
+            });
+            cx.run_until_parked();
+            click(cx, "skip-1");
             click(cx, "review-import");
             click(cx, "cancel-import");
             assert_eq!(

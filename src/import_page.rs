@@ -61,6 +61,7 @@ pub(super) struct ImportPage {
     pub(super) preview: Option<Preview>,
     confirm: bool,
     replacing: bool,
+    pub(super) closing: bool,
     loading: PreviewTask,
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
     details: Option<Vec<expenses_track::storage::Posting>>,
@@ -421,6 +422,33 @@ impl Desktop {
         }
         if self.worker.is_none() {
             return panel.child("账本不可用");
+        }
+        if self.import_page.closing {
+            return panel
+                .child("当前导入预览尚未入账，放弃将丢失勾选和核对结果。")
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(button("resume-preview", "继续核对").on_click(cx.listener(
+                            |s, _, _, cx| {
+                                s.import_page.closing = false;
+                                cx.notify()
+                            },
+                        )))
+                        .child(button("discard-preview", "放弃预览").on_click(cx.listener(
+                            |s, _, _, cx| {
+                                if s.import_page.closing && !s.busy {
+                                    s.import_page = ImportPage {
+                                        message: "已放弃预览，未写入账本。请再次关闭窗口退出。"
+                                            .into(),
+                                        ..Default::default()
+                                    };
+                                    cx.notify()
+                                }
+                            },
+                        ))),
+                );
         }
         if let Some((n, rows)) = &self.import_page.history {
             return self.history_view(panel, *n, rows, cx);
