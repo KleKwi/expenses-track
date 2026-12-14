@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+url = "2.5.9"
 calamine = "0.40.0"
 csv = "1.4.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

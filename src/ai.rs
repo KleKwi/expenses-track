@@ -5,6 +5,49 @@ pub enum Protocol {
     Claude,
 }
 impl Protocol {
+    /// Return the exact destination to display before authorizing a request.
+    pub fn endpoint(self, base: &str) -> Result<url::Url, &'static str> {
+        const INVALID: &str = "请填写不含凭据、查询参数或片段的 HTTPS 服务地址";
+        if base
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        {
+            return Err(INVALID);
+        }
+        let (_, rest) = base.split_once("://").ok_or(INVALID)?;
+        let authority = rest.split('/').next().ok_or(INVALID)?;
+        if authority.is_empty() || authority.contains('@') {
+            return Err(INVALID);
+        }
+        let mut url = url::Url::parse(base).map_err(|_| INVALID)?;
+        if url.scheme() != "https"
+            || !url.has_host()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || url.port() == Some(0)
+        {
+            return Err(INVALID);
+        }
+        let path = url.path().trim_end_matches('/');
+        let prefix = if let Some(prefix) = path.strip_suffix(self.route()) {
+            prefix
+        } else if [Self::OpenAi, Self::Claude]
+            .iter()
+            .any(|p| path.ends_with(p.route()))
+        {
+            return Err("请求路径与选定协议不符");
+        } else {
+            path.strip_suffix("/v1").unwrap_or(path)
+        };
+        if prefix.ends_with("/v1") {
+            return Err("服务地址包含重复版本路径");
+        }
+        url.set_path(&format!("{prefix}{}", self.route()));
+        Ok(url)
+    }
+
     pub fn route(self) -> &'static str {
         match self {
             Self::OpenAi => "/v1/chat/completions",
@@ -44,6 +87,45 @@ impl Protocol {
 #[cfg(test)]
 mod tests {
     use super::Protocol::*;
+    #[test]
+    fn endpoint_preserves_prefix_and_rejects_unsafe_targets() {
+        for protocol in [OpenAi, Claude] {
+            let base = "https://example.org:8443/proxy%20api";
+            let expected = format!("{base}{}", protocol.route());
+            for suffix in ["", "/", "/v1", "/v1/", protocol.route()] {
+                assert_eq!(
+                    protocol
+                        .endpoint(&format!("{base}{suffix}"))
+                        .unwrap()
+                        .as_str(),
+                    expected
+                )
+            }
+            for bad in [
+                "http://example.org",
+                "https:///bad",
+                "https://@example.org",
+                "https://user:pass@example.org",
+                "https://example.org?key=secret",
+                "https://example.org/#fragment",
+                "https://example.org:0",
+                "https://example.org/v1/v1",
+                "https://a\\b",
+                "https://a\nb",
+            ] {
+                assert!(protocol.endpoint(bad).is_err(), "{bad}")
+            }
+        }
+        assert!(
+            Claude
+                .endpoint("https://example.org/v1/chat/completions")
+                .is_err()
+        );
+        assert_eq!(
+            OpenAi.endpoint("https://example.org").unwrap().as_str(),
+            "https://example.org/v1/chat/completions"
+        );
+    }
     #[test]
     fn only_complete_text_is_accepted() {
         assert_eq!(
