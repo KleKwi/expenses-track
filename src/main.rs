@@ -778,6 +778,59 @@ mod native_ui {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn settings_backup_cancel_then_replace() {
+        with_window(|w, view, cx| {
+            let dir =
+                std::env::temp_dir().join(format!("expenses-restore-ui-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            click(cx, "nav-4");
+            click(cx, "data-panel");
+            let choose = |path, cx: &mut VisualTestContext| {
+                view.update(cx, |s, cx| s.selected_data(path, cx));
+                cx.run_until_parked();
+            };
+            choose(dir.clone(), cx);
+            let file = std::fs::read_dir(&dir)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let entry = Entry {
+                income: false,
+                day: "2026-01-02".into(),
+                category: "餐饮".into(),
+                fen: 100,
+                note: String::new(),
+            };
+            assert_eq!(
+                w.request(Some(Change::Create("ui".into(), entry)))
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap()
+                    .count,
+                1
+            );
+            choose(file.clone(), cx);
+            click(cx, "data-cancel");
+            assert_eq!(w.request(None).unwrap().recv().unwrap().unwrap().count, 1);
+            choose(file, cx);
+            click(cx, "data-replace");
+            view.read_with(cx, |s, _| {
+                assert!(
+                    s.settings.message.contains("已恢复"),
+                    "{}",
+                    s.settings.message
+                );
+                assert!(s.overview.is_none() && s.rows.is_empty() && !s.busy)
+            });
+            assert_eq!(w.request(None).unwrap().recv().unwrap().unwrap().count, 0);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+            std::fs::remove_dir_all(dir).unwrap();
+        });
+    }
+    #[test]
     fn settings_require_target_and_delete_confirmation() {
         with_window(|_, view, cx| {
             click(cx, "nav-4");
