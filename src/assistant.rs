@@ -299,6 +299,22 @@ impl Assistant {
 }
 #[cfg(all(test, debug_assertions))]
 impl Assistant {
+    pub(super) fn simulate_draft_reply(
+        &mut self,
+        source: &str,
+        current: &str,
+        reply: &str,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        let id = Arc::new(());
+        self.running = Some(id.clone());
+        self.input
+            .update(cx, |t, cx| t.set_text(current.to_owned(), w, cx));
+        self.finish(id, source.to_owned(), draft::parse(reply, "2026-12-13"), cx);
+        assert_eq!(self.input.read(cx).text(), current);
+        assert!(self.running.is_none());
+    }
     pub(super) fn simulate_cancel(&mut self, cx: &App) {
         let id = Arc::new(());
         self.running = Some(id.clone());

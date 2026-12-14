@@ -935,6 +935,47 @@ mod native_ui {
         });
     }
     #[test]
+    fn assistant_clarifies_and_rejects_late_drafts() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-2");
+            let deliver = |source: &str, current: &str, reply: &str, cx: &mut VisualTestContext| {
+                cx.update(|w, cx| {
+                    view.update(cx, |s, cx| {
+                        s.assistant
+                            .simulate_draft_reply(source, current, reply, w, cx);
+                        cx.notify();
+                    })
+                });
+                cx.run_until_parked();
+            };
+            for (input, intent, hint) in [
+                ("买午饭", "amount", "补充金额"),
+                ("午饭20晚饭30", "multiple", "逐笔"),
+                ("朋友50元", "kind", "收入还是支出"),
+                ("那天买菜10元", "day", "明确日期"),
+            ] {
+                deliver(input, input, &format!(r#"{{"intent":"{intent}"}}"#), cx);
+                view.read_with(cx, |s, _| assert!(s.assistant.message.contains(hint)));
+                assert!(cx.debug_bounds("ai-ask").is_some());
+            }
+            let reply = r#"{"intent":"draft","amount":"20","kind":"支出","day":"today","category":"餐饮","note":"午饭"}"#;
+            deliver("午饭20", "午饭25", reply, cx);
+            view.read_with(cx, |s, _| {
+                assert!(s.assistant.message.contains("输入已变更"));
+                assert!(s.draft.is_none());
+            });
+            assert!(cx.debug_bounds("ai-ask").is_some());
+            deliver("午饭20", "午饭20", reply, cx);
+            assert!(cx.debug_bounds("ai-ask").is_none());
+            click(cx, "ai-action");
+            click(cx, "discard");
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+        });
+    }
+    #[test]
     fn assistant_requires_authorization() {
         with_window(|worker, view, cx| {
             click(cx, "nav-2");
