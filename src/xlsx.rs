@@ -364,8 +364,11 @@ fn classify(fields: &[String], id: &str, special: bool) -> super::Outcome {
         return Review("微信备注过长或含控制字符");
     }
     Ready(crate::storage::Entry {
-        merchant: None,
-        occurred_time: None,
+        merchant: match party.trim() {
+            "" | "/" => None,
+            s => Some(s.to_owned()),
+        },
+        occurred_time: Some(clock.to_owned()),
         income,
         day: day.into(),
         fen,
@@ -530,7 +533,7 @@ pub(crate) mod tests {
         assert_eq!(rows[0].account, "wechat:pay");
         assert_eq!(rows[0].external_id, "000012345678901234567890");
         assert!(
-            matches!(&rows[0].state,super::super::Outcome::Ready(e) if e.fen==1230 && !e.income && e.day=="2026-12-01" && e.note=="店铺 · 早餐")
+            matches!(&rows[0].state,super::super::Outcome::Ready(e) if e.fen==1230 && !e.income && e.day=="2026-12-01" && e.note=="店铺 · 早餐" && e.merchant.as_deref()==Some("店铺") && e.occurred_time.as_deref()==Some("11:11:11"))
         );
     }
 

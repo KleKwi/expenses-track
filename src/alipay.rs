@@ -211,8 +211,14 @@ fn classify(f: &[String], special: bool) -> Outcome {
         _ => "未分类",
     };
     Outcome::Ready(Entry {
-        merchant: None,
-        occurred_time: None,
+        merchant: match f[2].trim() {
+            "" | "/" => None,
+            s if s.chars().count() > 200 || s.chars().any(char::is_control) => {
+                return Outcome::Review("支付宝交易对方过长或含控制字符");
+            }
+            s => Some(s.to_owned()),
+        },
+        occurred_time: Some(time.to_owned()),
         income,
         day: day.into(),
         fen: amount.fen(),
@@ -239,6 +245,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn counterparty_is_not_the_product() {
+        let csv = sample().replace("餐饮美食,,,", "餐饮美食, 茶馆 ,,");
+        let rows = decode(csv.as_bytes()).unwrap();
+        assert!(
+            matches!(&rows[0].state,Outcome::Ready(e) if e.merchant.as_deref()==Some("茶馆") && e.note=="茶,点")
+        );
+        let invalid = csv.replace("茶馆", &"店".repeat(201));
+        assert!(matches!(
+            decode(invalid.as_bytes()).unwrap()[0].state,
+            Outcome::Review(_)
+        ));
+    }
+    #[test]
     fn physical_line_and_order() {
         let rows = decode(sample().as_bytes()).unwrap();
         assert_eq!(rows.len(), 1);
@@ -246,7 +265,7 @@ pub(crate) mod tests {
         assert_eq!(rows[0].account, "alipay:demo");
         assert_eq!(rows[0].external_id, "00012");
         assert!(
-            matches!(&rows[0].state, Outcome::Ready(e) if !e.income && e.fen == 120 && e.category == "餐饮" && e.note == "茶,点")
+            matches!(&rows[0].state, Outcome::Ready(e) if !e.income && e.fen == 120 && e.category == "餐饮" && e.note == "茶,点" && e.merchant.is_none() && e.occurred_time.as_deref()==Some("23:59:00"))
         );
     }
 
