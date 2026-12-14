@@ -1,4 +1,4 @@
-use super::{Desktop, theme};
+use super::{Desktop, theme, yuan as money};
 use expenses_track::{
     import::{self, Outcome},
     storage::{Preview, Status},
@@ -14,8 +14,12 @@ pub(super) struct ImportPage {
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
     details: Option<Vec<expenses_track::storage::Posting>>,
 }
-fn money(n: i128) -> String {
-    format!("¥{}.{:02}", n / 100, n % 100)
+#[core::prelude::v1::test]
+fn signed_import_totals() {
+    assert_eq!(money(-1001), "−¥10.01");
+    assert_eq!(money(-1), "−¥0.01");
+    assert_eq!(money(0), "¥0.00");
+    assert_eq!(money(101), "¥1.01");
 }
 pub(super) fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
     let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
@@ -198,7 +202,7 @@ impl Desktop {
                         let id = h.id.clone();
                         let summary = |t: &expenses_track::storage::Totals| {
                             format!(
-                                "{} 笔 · 收入 {} · 支出 {}",
+                                "{} 笔 · 收入 {} · 净支出 {}",
                                 t.count,
                                 money(t.income),
                                 money(t.expense)
@@ -316,7 +320,7 @@ impl Desktop {
                     Ok(Ok(_)) => {
                         s.import_page = ImportPage {
                             message: format!(
-                                "已入账 {} 笔 · 收入 {} · 支出 {}",
+                                "已入账 {} 笔 · 收入 {} · 净支出 {}",
                                 t.count,
                                 money(t.income),
                                 money(t.expense)
@@ -398,7 +402,7 @@ impl Desktop {
         };
         let t = p.totals();
         let panel = panel.child(format!(
-            "共 {} 行 · 已选 {} 笔 · 收入 {} · 支出 {} · 待核对 {}",
+            "共 {} 行 · 已选 {} 笔 · 收入 {} · 净支出 {} · 待核对 {}",
             p.items.len(),
             t.count,
             money(t.income),
