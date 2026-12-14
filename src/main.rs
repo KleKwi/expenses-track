@@ -1,5 +1,6 @@
 mod assistant;
 mod entry;
+mod export_page;
 mod import_page;
 mod input;
 mod input_probe;
@@ -614,7 +615,7 @@ impl Render for Desktop {
                                     Page::Ledger => self.status.as_str(),
                                     Page::Assistant => self.assistant.message.as_str(),
                                     Page::Import if self.import_page.message.is_empty() => {
-                                        "支持账本流水-v1 模板 · 文件仅在本机处理"
+                                        "支付宝 CSV · 微信 XLSX · 账本 CSV / XLSX · 文件仅在本机处理"
                                     }
                                     Page::Import => self.import_page.message.as_str(),
                                     Page::Settings => self.settings.message.as_str(),
@@ -936,6 +937,65 @@ mod native_ui {
                 worker.request(None).unwrap().recv().unwrap().unwrap().count,
                 0
             );
+        });
+    }
+    #[test]
+    fn export_visible_then_reimport_skips_existing() {
+        with_window(|w, view, cx| {
+            let dir = std::env::temp_dir().join(format!("expenses-csv-ui-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            let entry = Entry {
+                income: false,
+                day: "2026-01-02".into(),
+                category: "餐饮".into(),
+                fen: 123,
+                note: "测试,中文".into(),
+            };
+            w.request(Some(Change::Create("export-ui".into(), entry)))
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap();
+            click(cx, "nav-3");
+            click(cx, "export-open");
+            view.update(cx, |s, cx| {
+                s.write_export(dir.clone(), Default::default(), cx)
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert!(
+                    s.import_page.message.contains("已导出 1 笔"),
+                    "{}",
+                    s.import_page.message
+                )
+            });
+            let file = std::fs::read_dir(&dir)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let rows = import_page::decode(&file).unwrap();
+            let p = w.preview(rows).unwrap().recv().unwrap().unwrap();
+            assert_eq!(p.items.len(), 1);
+            assert_eq!(p.items[0].status, expenses_track::storage::Status::Existing);
+            assert_eq!(p.totals().count, 0);
+            std::fs::remove_file(file).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+        });
+    }
+    #[test]
+    fn export_ranges_and_cancel() {
+        with_window(|_, _, cx| {
+            click(cx, "nav-3");
+            click(cx, "export-open");
+            assert!(cx.debug_bounds("export-save").is_some());
+            click(cx, "export-dates");
+            assert!(cx.debug_bounds("export-save").is_none());
+            click(cx, "export-all");
+            assert!(cx.debug_bounds("export-save").is_some());
+            click(cx, "export-back");
+            assert!(cx.debug_bounds("pick-import").is_some());
         });
     }
     #[test]

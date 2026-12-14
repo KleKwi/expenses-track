@@ -7,6 +7,7 @@ use gpui::{prelude::*, *};
 #[derive(Default)]
 pub(super) struct ImportPage {
     pub message: String,
+    pub(super) export: Option<crate::export_page::Export>,
     pub(super) preview: Option<Preview>,
     confirm: bool,
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
@@ -18,14 +19,20 @@ fn money(n: i128) -> String {
 pub(super) fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
     let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
     let bytes = import::read_limited(f)?;
-    let rows = if bytes.starts_with(b"PK\x03\x04") {
-        import::read_xlsx(bytes.as_slice())?
-    } else {
-        import::read_csv(bytes.as_slice())?
-    };
-    import::ledger_v1(&rows).map_err(str::to_owned)
+    if bytes.starts_with(b"PK\x03\x04") {
+        return import::decode_workbook(&bytes);
+    }
+    let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    if raw.starts_with(b"expenses-track-v1,") {
+        return expenses_track::storage::decode_export(&bytes);
+    }
+    if raw.starts_with("账本流水-v1".as_bytes()) || raw.starts_with("\"账本流水-v1".as_bytes())
+    {
+        return import::ledger_v1(&import::read_csv(&bytes[..])?).map_err(str::to_owned);
+    }
+    import::alipay::decode(&bytes)
 }
-fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
+pub(super) fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -326,10 +333,20 @@ impl Desktop {
         if let Some((n, rows)) = &self.import_page.history {
             return self.history_view(panel, *n, rows, cx);
         }
+        if let Some(e) = &self.import_page.export {
+            return self.export_panel(panel, e, cx);
+        }
         let panel = panel.child(
             div()
                 .flex()
                 .gap_3()
+                .child(
+                    button("export-open", "导出 CSV").on_click(cx.listener(|s, _, _, cx| {
+                        s.import_page.export = Some(Default::default());
+                        s.import_page.message = "选择导出范围 · 未应用筛选时默认全部流水".into();
+                        cx.notify()
+                    })),
+                )
                 .child(
                     button("history-open", "导入历史")
                         .on_click(cx.listener(|s, _, _, cx| s.history_page(0, cx))),
@@ -371,6 +388,29 @@ impl Desktop {
                 );
         }
         panel
+            .when(t.pending > 0, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .child(
+                            button("skip-pending", "跳过所有待核对项").on_click(cx.listener(
+                                |s, _, _, cx| {
+                                    if !s.busy
+                                        && !s.import_page.confirm
+                                        && let Some(p) = &mut s.import_page.preview
+                                    {
+                                        for i in 0..p.items.len() {
+                                            if p.items[i].selected().is_none() {
+                                                let _ = p.choose(i, false);
+                                            }
+                                        }
+                                        cx.notify()
+                                    }
+                                },
+                            )),
+                        ),
+                )
+            })
             .when(t.pending == 0 && t.count > 0, |d| {
                 d.child(
                     div()
@@ -492,6 +532,35 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::decode;
+    #[test]
+    #[ignore = "仅显式指定本地样本时运行，不打印交易明细"]
+    fn local_statement_probe() {
+        use expenses_track::import::Outcome;
+        for key in ["ALI_SAMPLE", "WX_SAMPLE"] {
+            let path = std::env::var_os(key).expect("缺少样本路径");
+            let rows = decode(std::path::Path::new(&path)).unwrap();
+            let mut counts = [0; 4];
+            for row in &rows {
+                counts[match row.state {
+                    Outcome::Ready(_) => {
+                        assert!(!row.external_id.is_empty() && !row.account.is_empty());
+                        0
+                    }
+                    Outcome::Skipped(_) => 1,
+                    Outcome::Review(_) => 2,
+                    Outcome::Invalid(reason) => {
+                        println!("{key}: {reason}");
+                        3
+                    }
+                }] += 1;
+            }
+            println!(
+                "{key}: {} rows ready/skipped/review/invalid {counts:?}",
+                rows.len()
+            );
+            assert!(counts[0] > 0);
+        }
+    }
     #[test]
     fn import_sample_file() {
         let rows = decode(std::path::Path::new("ledger-v1.csv")).unwrap();
