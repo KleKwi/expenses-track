@@ -21,6 +21,8 @@ struct Answer {
 }
 fn local_answer(worker: &Worker, metric: Metric, filter: Filter) -> Result<Answer, &'static str> {
     let mut month = filter.clone();
+    // 查询整月以区分空月和只有收入、转账的月份；明细仍按支出筛选。
+    month.income = None;
     month.category = None;
     let m = worker
         .query(None, month)
@@ -40,7 +42,9 @@ fn render_answer(m: &expenses_track::storage::Matches, metric: Metric, filter: F
         selected.unwrap_or("全部分类")
     )];
     use crate::yuan;
-    if rows.is_empty() {
+    if m.count == 0 {
+        lines.push("该期间暂无流水".into())
+    } else if rows.is_empty() {
         lines.push("该期间没有匹配的支出或退款".into())
     } else {
         match metric {
@@ -76,8 +80,33 @@ fn render_answer(m: &expenses_track::storage::Matches, metric: Metric, filter: F
     }
 }
 #[core::prelude::v1::test]
+fn distinguish_empty_month_unmatched_category_and_zero_net() {
+    let mut m = expenses_track::storage::Matches::default();
+    let (metric, filter) = question::parse(
+        r#"{"intent":"query","month":"current","category":"餐饮","metric":"net"}"#,
+        "2026-12-14",
+    )
+    .unwrap();
+    let summary = |snapshot: &expenses_track::storage::Matches| {
+        render_answer(snapshot, metric, filter.clone()).lines[1].clone()
+    };
+    assert_eq!(summary(&m), "该期间暂无流水");
+    m.count = 1;
+    m.income = 50000;
+    assert_eq!(summary(&m), "该期间没有匹配的支出或退款");
+    m.count = 3;
+    m.categories.insert("餐饮".into(), 0);
+    m.category_counts.insert("餐饮".into(), 1);
+    assert_eq!(summary(&m), format!("净支出 {}", crate::yuan(0)));
+    assert_eq!(
+        render_answer(&m, Metric::Count, filter).lines[1],
+        "消费 1 笔"
+    );
+}
+#[core::prelude::v1::test]
 fn refund_only_answer() {
     let mut m = expenses_track::storage::Matches::default();
+    m.count = 1;
     m.expense = -9;
     m.categories.insert("餐饮".into(), -9);
     m.category_counts.insert("餐饮".into(), 0);
