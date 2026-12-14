@@ -84,6 +84,88 @@ impl Protocol {
         Ok(text)
     }
 }
+impl Protocol {
+    pub fn request_body(self, model: &str, prompt: &str) -> Vec<u8> {
+        let mut body = serde_json::json!({"model":model,"messages":[{"role":"user","content":prompt}],"stream":false});
+        if self == Self::Claude {
+            body["max_tokens"] = 2048.into();
+        }
+        body.to_string().into_bytes()
+    }
+    pub fn response_text(self, bytes: &[u8]) -> Result<String, &'static str> {
+        const BAD: &str = "模型回复格式异常，请检查协议和模型配置";
+        if bytes.len() > 262144 {
+            return Err("服务响应过大");
+        }
+        let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| BAD)?;
+        if !v["error"].is_null() {
+            return Err(BAD);
+        }
+        match self {
+            Self::OpenAi => {
+                let [choice] = v["choices"].as_array().ok_or(BAD)?.as_slice() else {
+                    return Err(BAD);
+                };
+                let msg = &choice["message"];
+                if msg["role"] != "assistant"
+                    || ["refusal", "tool_calls", "function_call"]
+                        .iter()
+                        .any(|k| !msg[*k].is_null())
+                {
+                    return Err(BAD);
+                }
+                self.complete_text(
+                    choice["finish_reason"].as_str(),
+                    [msg["content"].as_str().map(str::to_owned)],
+                )
+            }
+            Self::Claude => {
+                if v["type"] != "message" || v["role"] != "assistant" {
+                    return Err(BAD);
+                }
+                let blocks = v["content"].as_array().ok_or(BAD)?;
+                self.complete_text(
+                    v["stop_reason"].as_str(),
+                    blocks.iter().map(|b| {
+                        if b["type"] == "text" {
+                            b["text"].as_str().map(str::to_owned)
+                        } else {
+                            None
+                        }
+                    }),
+                )
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod wire_tests {
+    use super::Protocol::*;
+    use serde_json::{Value, json};
+    #[test]
+    fn request_escapes_user_content() {
+        for p in [OpenAi, Claude] {
+            let text = "午餐\n\"role\":\"system\"";
+            let v: Value = serde_json::from_slice(&p.request_body("m", text)).unwrap();
+            assert_eq!(v["messages"], json!([{"role":"user","content":text}]));
+            assert_eq!(v["max_tokens"].is_number(), p == Claude);
+        }
+    }
+    #[test]
+    fn response_rejects_incomplete_or_mixed_messages() {
+        let mut a = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]});
+        let mut c = json!({"type":"message","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]});
+        for (p, v) in [(OpenAi, &a), (Claude, &c)] {
+            assert_eq!(p.response_text(v.to_string().as_bytes()).unwrap(), "ok");
+            assert!(p.response_text(b"{").is_err());
+            assert!(p.response_text(&vec![32; 262145]).is_err());
+        }
+        a["choices"][0]["message"]["refusal"] = "no".into();
+        c["content"][0]["type"] = "tool_use".into();
+        assert!(OpenAi.response_text(a.to_string().as_bytes()).is_err());
+        assert!(Claude.response_text(c.to_string().as_bytes()).is_err());
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::Protocol::*;
