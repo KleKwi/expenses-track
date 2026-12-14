@@ -81,6 +81,7 @@ impl Desktop {
         let Some(worker) = self.worker.as_ref() else {
             return;
         };
+        let details = !saving && self.page == Page::Assistant;
         let home = !saving && self.page == Page::Overview;
         let filter = if home {
             Filter {
@@ -110,6 +111,27 @@ impl Desktop {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
+                if details {
+                    if this.page != Page::Assistant {
+                        cx.notify();
+                        return;
+                    }
+                    match &result {
+                        Ok(Ok(m)) => {
+                            if !this.assistant.check_details(m.revision) {
+                                cx.notify();
+                                return;
+                            }
+                            this.page = Page::Ledger;
+                            this.assistant.message = "明细已核对".into()
+                        }
+                        _ => {
+                            this.assistant.message = "明细读取失败，请重试".into();
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
                 match result {
                     Ok(Ok(result)) if home => {
                         self::Desktop::show_month(this, result);
@@ -765,6 +787,44 @@ mod native_ui {
             assert!(cx.debug_bounds("config-confirm").is_some());
             click(cx, "config-back");
             assert!(cx.debug_bounds("config-confirm").is_none());
+        });
+    }
+    #[test]
+    fn answer_revision_guards_details() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-2");
+            view.update(cx, |s, cx| {
+                s.assistant.simulate_answer(worker);
+                cx.notify()
+            });
+            cx.run_until_parked();
+            let entry = Entry {
+                income: false,
+                fen: 1299,
+                category: "餐饮".into(),
+                day: "2026-01-10".into(),
+                note: String::new(),
+            };
+            worker
+                .request(Some(Change::Create("after".into(), entry)))
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap();
+            click(cx, "ai-details");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.page, Page::Assistant);
+                assert!(s.assistant.message.contains("过期"))
+            });
+            click(cx, "ai-details");
+            view.read_with(cx, |s, _| assert!(s.assistant.message.contains("已在本地")));
+            click(cx, "ai-details");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.page, Page::Ledger);
+                assert_eq!(s.rows.len(), 1);
+                assert_eq!(s.rows[0].fen, 1299);
+                assert_eq!(s.filters.kind, 1)
+            });
         });
     }
     #[test]

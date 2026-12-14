@@ -9,11 +9,13 @@ use gpui_widgets::TextInput;
 use std::sync::Arc;
 
 use expenses_track::{
-    Page,
     question::{self, Metric},
     storage::{EXPENSE, Filter, Worker},
 };
 struct Answer {
+    revision: i64,
+    metric: Metric,
+    stale: bool,
     filter: Filter,
     lines: Vec<String>,
 }
@@ -62,7 +64,13 @@ fn local_answer(worker: &Worker, metric: Metric, filter: Filter) -> Result<Answe
             }
         }
     }
-    Ok(Answer { filter, lines })
+    Ok(Answer {
+        filter,
+        lines,
+        revision: m.revision,
+        metric,
+        stale: false,
+    })
 }
 pub(super) struct Assistant {
     answer: Option<Answer>,
@@ -82,6 +90,56 @@ impl Assistant {
             ready: None,
             answer: None,
         }
+    }
+    pub(super) fn check_details(&mut self, revision: i64) -> bool {
+        let Some(answer) = self.answer.as_mut() else {
+            return false;
+        };
+        if answer.revision != revision {
+            answer.stale = true;
+            self.message = "账本已变化，原结果已过期，请在本地重新计算".into();
+            return false;
+        }
+        self.answer = None;
+        true
+    }
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn simulate_answer(&mut self, w: &Worker) {
+        let (metric, f) = question::parse(
+            r#"{"intent":"query","metric":"net","month":"current","category":"餐饮"}"#,
+            "2026-01-15",
+        )
+        .unwrap();
+        self.answer = Some(local_answer(w, metric, f).unwrap());
+    }
+    fn recalculate(&mut self, w: Arc<Worker>, cx: &mut Context<Desktop>) {
+        let Some(a) = self.answer.take() else { return };
+        let token = Arc::new(());
+        let weak = Arc::downgrade(&token);
+        self.running = Some(token);
+        self.message = "正在本地重新计算…".into();
+        let task = cx
+            .background_executor()
+            .spawn(async move { local_answer(&w, a.metric, a.filter) });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |v, cx| {
+                if weak.upgrade().is_none() {
+                    return;
+                }
+                let a = &mut v.assistant;
+                a.running = None;
+                match result {
+                    Ok(answer) => {
+                        a.answer = Some(answer);
+                        a.message = "已在本地重新计算".into()
+                    }
+                    Err(e) => a.message = e.into(),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
     }
     pub fn cancel(&mut self) {
         self.answer = None;
@@ -283,7 +341,9 @@ impl Desktop {
                                 v.assistant.ready = Some((source, e))
                             }
                         } else {
-                            v.assistant.send(cx)
+                            if !v.busy {
+                                v.assistant.send(cx)
+                            }
                         }
                         cx.notify()
                     })),
@@ -296,7 +356,9 @@ impl Desktop {
                         .cursor_pointer()
                         .child("授权发送问题并在本地查支出")
                         .on_click(cx.listener(|v, _, _, cx| {
-                            v.assistant.ask(v.worker.clone(), cx);
+                            if !v.busy {
+                                v.assistant.ask(v.worker.clone(), cx);
+                            }
                             cx.notify()
                         })),
                 )
@@ -321,15 +383,26 @@ impl Desktop {
                         .id("ai-details")
                         .debug_selector(|| "ai-details".into())
                         .cursor_pointer()
-                        .child("查看最新账单明细")
+                        .child(if answer.stale {
+                            "重新计算（仅本地）"
+                        } else {
+                            "查看账单明细"
+                        })
                         .on_click(cx.listener(|v, _, _, cx| {
                             if v.busy || v.worker.is_none() {
                                 return;
                             }
-                            let Some(answer) = v.assistant.answer.take() else {
+                            let Some(answer) = v.assistant.answer.as_ref() else {
                                 return;
                             };
-                            v.applied = answer.filter;
+                            if answer.stale {
+                                if let Some(w) = v.worker.clone() {
+                                    v.assistant.recalculate(w, cx);
+                                    cx.notify()
+                                }
+                                return;
+                            }
+                            v.applied = answer.filter.clone();
                             v.filters = crate::Filters::new(cx);
                             v.filters.kind = 1;
                             v.filters.category = EXPENSE
@@ -345,7 +418,7 @@ impl Desktop {
                                 ))
                             });
                             v.rows.clear();
-                            v.page = Page::Ledger;
+                            v.assistant.message = "正在核对账本版本…".into();
                             v.request(None, cx)
                         })),
                 )
