@@ -223,26 +223,16 @@ impl Ledger {
             f.keyword
         ];
         {
-            let mut totals = tx.prepare(&format!(
-                "SELECT kind='income',amount_fen,name,occurred_day {base}"
-            ))?;
+            let mut totals =
+                tx.prepare(&format!("SELECT kind,amount_fen,name,occurred_day {base}"))?;
             let mut cursor = totals.query(args)?;
             while let Some(row) = cursor.next()? {
-                let fen = i128::from(row.get::<_, i64>(1)?);
-                if row.get::<_, bool>(0)? {
-                    result.income += fen
-                } else {
-                    result.expense += fen;
-                    if result.range.is_some() || f.income == Some(false) {
-                        let name: String = row.get(2)?;
-                        *result.category_counts.entry(name.clone()).or_default() += 1;
-                        *result.categories.entry(name).or_default() += fen;
-                    }
-                    if result.range.is_some() {
-                        *result.daily.entry(row.get(3)?).or_default() += fen;
-                    }
-                }
-                result.count += 1;
+                result.record(
+                    &row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                )?;
             }
         }
         result.page = f.page.min(result.pages() - 1);
@@ -296,12 +286,78 @@ pub struct Matches {
     pub count: usize,
     pub page: usize,
     pub income: i128,
+    /// Net of refunds, in fen.
     pub expense: i128,
+    pub gross_expense: i128,
+    pub refunds: i128,
+    pub transfers: i128,
+    pub purchases: usize,
+    pub refund_count: usize,
 }
 fn month_range(tx: &Connection, offset: i32) -> rusqlite::Result<(String, String)> {
     tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?)))
 }
+#[test]
+fn net_expense_by_event_month() {
+    let mut m = Matches::default();
+    for (kind, amount, category) in [
+        ("income", 500000, "工资"),
+        ("transfer", 100000, ""),
+        ("expense", 10000, "餐饮"),
+        ("refund", 3000, "餐饮"),
+        ("expense", 3000, "交通"),
+    ] {
+        m.record(kind, amount, category.into(), "2026-11-01".into())
+            .unwrap();
+    }
+    assert_eq!(
+        (m.income, m.expense, m.income - m.expense),
+        (500000, 10000, 490000)
+    );
+    assert_eq!((m.purchases, m.refund_count, m.transfers), (2, 1, 100000));
+    assert_eq!(m.daily.values().sum::<i128>(), m.expense);
+    assert_eq!(m.categories.values().sum::<i128>(), m.expense);
+    assert_eq!(crate::question::breakdown(&m, None)[0].tenths, Some(700));
+    let mut next = Matches::default();
+    next.record("refund", 2000, "餐饮".into(), "2026-12-01".into())
+        .unwrap();
+    assert_eq!((next.expense, next.income, next.purchases), (-2000, 0, 0));
+    let rows = crate::question::breakdown(&next, None);
+    assert_eq!((rows[0].tenths, rows[0].count), (None, 0));
+}
 impl Matches {
+    fn record(
+        &mut self,
+        kind: &str,
+        amount: i64,
+        category: String,
+        day: String,
+    ) -> rusqlite::Result<()> {
+        let fen = i128::from(amount);
+        match kind {
+            "income" => self.income += fen,
+            "transfer" => self.transfers += fen,
+            "expense" | "refund" => {
+                let count = self.category_counts.entry(category.clone()).or_default();
+                let net = if kind == "expense" {
+                    self.purchases += 1;
+                    self.gross_expense += fen;
+                    *count += 1;
+                    fen
+                } else {
+                    self.refund_count += 1;
+                    self.refunds += fen;
+                    -fen
+                };
+                self.expense += net;
+                *self.categories.entry(category).or_default() += net;
+                *self.daily.entry(day).or_default() += net;
+            }
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        }
+        self.count += 1;
+        Ok(())
+    }
     pub fn pages(&self) -> usize {
         self.count.div_ceil(PAGE_SIZE).max(1)
     }

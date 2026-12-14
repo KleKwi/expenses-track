@@ -315,8 +315,7 @@ impl Desktop {
                 }),
             ),
         );
-        let mut ranks = m.categories.iter().collect::<Vec<_>>();
-        ranks.sort_by_key(|(_, v)| std::cmp::Reverse(**v));
+        let ranks = expenses_track::question::breakdown(m, None);
         let block = |title: &'static str| {
             div()
                 .mt_4()
@@ -334,11 +333,23 @@ impl Desktop {
                     .child(
                         block("支出排行")
                             .when(ranks.is_empty(), |p| p.child("暂无支出"))
-                            .children(ranks.into_iter().map(|(name, v)| {
+                            .when(!ranks.is_empty(), |p| {
+                                p.child(if ranks[0].tenths.is_some() {
+                                    "占比四舍五入至一位小数，合计可能不等于 100%"
+                                } else {
+                                    "净支出非正或有分类净额为负，不展示占比"
+                                })
+                            })
+                            .children(ranks.into_iter().map(|row| {
+                                let share = row
+                                    .tenths
+                                    .map(|v| format!("　{}.{}%", v / 10, v % 10))
+                                    .unwrap_or_default();
                                 div().mt_2().child(format!(
-                                    "{name}　{}　{}%",
-                                    yuan(*v),
-                                    (v * 100 + m.expense / 2) / m.expense
+                                    "{}. {}　{}{share}",
+                                    row.rank,
+                                    row.category,
+                                    yuan(row.fen)
                                 ))
                             })),
                     )
