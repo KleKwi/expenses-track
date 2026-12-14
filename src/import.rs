@@ -72,6 +72,47 @@ pub(crate) use xlsx::tests::wallet_sheet;
 pub use xlsx::{check_xlsx, read_xlsx};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_ROWS: usize = 50000;
+
+/// Format of the verified input, not the original merchant or account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatementFormat {
+    Ledger,
+    ExportV1,
+    ExportV2,
+    Alipay,
+    Wechat,
+}
+pub fn decode_statement(bytes: &[u8]) -> Result<(StatementFormat, Vec<Candidate>), String> {
+    use StatementFormat::*;
+    if bytes.starts_with(b"PK\x03\x04") {
+        return xlsx::decode_statement(bytes);
+    }
+    let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let format = if raw.starts_with(b"expenses-track-v1,") {
+        ExportV1
+    } else if raw.starts_with(b"expenses-track-v2,") {
+        ExportV2
+    } else if raw.starts_with("账本流水-v1".as_bytes())
+        || raw.starts_with("\"账本流水-v1".as_bytes())
+    {
+        return Ok((Ledger, ledger_v1(&read_csv(bytes)?)?));
+    } else {
+        return Ok((Alipay, alipay::decode(bytes)?));
+    };
+    Ok((format, crate::storage::decode_export(bytes)?))
+}
+#[test]
+fn verified_statement_format() {
+    let sheet = wallet_sheet(&[("8.90", "群收款", "已到账", "收入", "001")]);
+    assert_eq!(decode_statement(&sheet).unwrap().0, StatementFormat::Wechat);
+    assert_eq!(
+        decode_statement(alipay::tests::sample().as_bytes())
+            .unwrap()
+            .0,
+        StatementFormat::Alipay
+    );
+    assert!(decode_statement(b"expenses-track-v2,broken").is_err());
+}
 pub const MAX_COLUMNS: usize = 64;
 pub const MAX_FIELD: usize = 8192;
 #[derive(Debug)]

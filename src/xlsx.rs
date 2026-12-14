@@ -237,9 +237,14 @@ fn amounts(bytes: &[u8]) -> Result<std::collections::HashMap<usize, String>, &'s
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
+    decode_statement(bytes).map(|(_, rows)| rows)
+}
+pub(super) fn decode_statement(
+    bytes: &[u8],
+) -> Result<(super::StatementFormat, Vec<super::Candidate>), String> {
     let rows = read_xlsx(bytes)?;
     if rows[0].fields.first().is_some_and(|s| s == "账本流水-v1") {
-        return super::ledger_v1(&rows).map_err(String::from);
+        return Ok((super::StatementFormat::Ledger, super::ledger_v1(&rows)?));
     }
     let index = rows
         .iter()
@@ -250,58 +255,60 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
     if data.is_empty() {
         return Err("没有交易记录".into());
     }
-    Ok(data
-        .iter()
-        .map(|row| {
-            let id = row.fields.get(8).map_or("", |s| s.trim());
-            let refund = row.fields.len() == 11
-                && matches!(
-                    (
-                        row.fields[1].trim(),
-                        row.fields[4].trim(),
-                        row.fields[7].trim()
-                    ),
-                    (
-                        "退款" | "商户消费退款" | "商户消费-退款",
-                        "收入" | "不计收支" | "其他",
-                        "退款成功" | "已退款" | "已存入零钱"
-                    )
-                );
-            let transfer = row.fields.len() == 11
-                && matches!(
-                    (
-                        row.fields[1].trim(),
-                        row.fields[4].trim(),
-                        row.fields[7].trim()
-                    ),
-                    ("零钱充值", "其他" | "不计收支", "充值成功")
-                        | ("零钱提现", "其他" | "不计收支", "提现成功")
-                );
-            let mut state = classify(&row.fields, id, refund || transfer);
-            if transfer && let super::Outcome::Ready(e) = &mut state {
-                e.category.clear();
-            }
-            let group_income = row
-                .fields
-                .get(1)
-                .is_some_and(|kind| kind.trim() == "群收款");
-            let manual_only =
-                (refund || transfer || group_income) && matches!(state, super::Outcome::Ready(_));
-            super::Candidate {
-                manual_only,
-                event: (manual_only && !group_income).then_some(if transfer {
-                    crate::storage::ImportEvent::Transfer
-                } else {
-                    crate::storage::ImportEvent::Refund(None)
-                }),
-                line: row.line,
-                // The export identifies the user by mutable nickname only.
-                account: "wechat:pay".into(),
-                external_id: id.into(),
-                state,
-            }
-        })
-        .collect())
+    Ok((
+        super::StatementFormat::Wechat,
+        data.iter()
+            .map(|row| {
+                let id = row.fields.get(8).map_or("", |s| s.trim());
+                let refund = row.fields.len() == 11
+                    && matches!(
+                        (
+                            row.fields[1].trim(),
+                            row.fields[4].trim(),
+                            row.fields[7].trim()
+                        ),
+                        (
+                            "退款" | "商户消费退款" | "商户消费-退款",
+                            "收入" | "不计收支" | "其他",
+                            "退款成功" | "已退款" | "已存入零钱"
+                        )
+                    );
+                let transfer = row.fields.len() == 11
+                    && matches!(
+                        (
+                            row.fields[1].trim(),
+                            row.fields[4].trim(),
+                            row.fields[7].trim()
+                        ),
+                        ("零钱充值", "其他" | "不计收支", "充值成功")
+                            | ("零钱提现", "其他" | "不计收支", "提现成功")
+                    );
+                let mut state = classify(&row.fields, id, refund || transfer);
+                if transfer && let super::Outcome::Ready(e) = &mut state {
+                    e.category.clear();
+                }
+                let group_income = row
+                    .fields
+                    .get(1)
+                    .is_some_and(|kind| kind.trim() == "群收款");
+                let manual_only = (refund || transfer || group_income)
+                    && matches!(state, super::Outcome::Ready(_));
+                super::Candidate {
+                    manual_only,
+                    event: (manual_only && !group_income).then_some(if transfer {
+                        crate::storage::ImportEvent::Transfer
+                    } else {
+                        crate::storage::ImportEvent::Refund(None)
+                    }),
+                    line: row.line,
+                    // The export identifies the user by mutable nickname only.
+                    account: "wechat:pay".into(),
+                    external_id: id.into(),
+                    state,
+                }
+            })
+            .collect(),
+    ))
 }
 
 fn classify(fields: &[String], id: &str, special: bool) -> super::Outcome {

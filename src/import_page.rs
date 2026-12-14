@@ -82,22 +82,9 @@ pub(super) fn read_statement(
     let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
     let bytes = import::read_limited(f)?;
     let digest = import::statement_digest(&bytes)?;
-    Ok((decode_bytes(&bytes)?, digest))
+    Ok((import::decode_statement(&bytes)?.1, digest))
 }
-fn decode_bytes(bytes: &[u8]) -> Result<Vec<import::Candidate>, String> {
-    if bytes.starts_with(b"PK\x03\x04") {
-        return import::decode_workbook(&bytes);
-    }
-    let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    if raw.starts_with(b"expenses-track-v1,") || raw.starts_with(b"expenses-track-v2,") {
-        return expenses_track::storage::decode_export(&bytes);
-    }
-    if raw.starts_with("账本流水-v1".as_bytes()) || raw.starts_with("\"账本流水-v1".as_bytes())
-    {
-        return import::ledger_v1(&import::read_csv(&bytes[..])?).map_err(str::to_owned);
-    }
-    import::alipay::decode(&bytes)
-}
+
 pub(super) fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
