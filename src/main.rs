@@ -738,6 +738,39 @@ mod native_ui {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn import_selection_cancel_and_commit() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-3");
+            assert!(cx.debug_bounds("pick-import").is_some());
+            let rows = import_page::decode(std::path::Path::new("ledger-v1.csv")).unwrap();
+            let p = worker.preview(rows).unwrap().recv().unwrap().unwrap();
+            view.update(cx, |s, cx| {
+                s.import_page.preview = Some(p);
+                cx.notify()
+            });
+            click(cx, "skip-0");
+            click(cx, "skip-1");
+            assert!(cx.debug_bounds("review-import").is_none());
+            click(cx, "keep-0");
+            click(cx, "review-import");
+            click(cx, "cancel-import");
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+            click(cx, "review-import");
+            click(cx, "commit-import");
+            view.read_with(cx, |s, _| {
+                assert!(s.import_page.message.contains("已入账 1 笔"))
+            });
+            click(cx, "nav-1");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.rows.len(), 1);
+                assert_eq!(s.rows[0].fen, 1230);
+            });
+        });
+    }
+    #[test]
     fn month_navigation_and_ledger_drilldown() {
         with_window(|worker, view, cx| {
             let (start, end) = worker

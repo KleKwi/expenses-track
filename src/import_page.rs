@@ -7,13 +7,13 @@ use gpui::{prelude::*, *};
 #[derive(Default)]
 pub(super) struct ImportPage {
     pub message: String,
-    preview: Option<Preview>,
+    pub(super) preview: Option<Preview>,
     confirm: bool,
 }
 fn money(n: i128) -> String {
     format!("¥{}.{:02}", n / 100, n % 100)
 }
-fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
+pub(super) fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
     let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
     let bytes = import::read_limited(f)?;
     let rows = if bytes.starts_with(b"PK\x03\x04") {
@@ -265,6 +265,12 @@ impl Desktop {
                                             .map(|keep| {
                                                 div()
                                                     .id((if keep { "keep" } else { "skip" }, i))
+                                                    .debug_selector(move || {
+                                                        format!(
+                                                            "{}-{i}",
+                                                            if keep { "keep" } else { "skip" }
+                                                        )
+                                                    })
                                                     .cursor_pointer()
                                                     .p_2()
                                                     .rounded_md()
