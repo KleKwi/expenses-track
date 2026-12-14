@@ -1288,6 +1288,29 @@ mod native_ui {
         });
     }
     #[test]
+    fn ai_wrong_amount_edit_and_double_confirmation() {
+        with_window(|worker, view, cx| {
+            let wrong=expenses_track::draft::parse(r#"{"intent":"draft","amount":"355.00","kind":"支出","day":"2026-12-12","category":"餐饮","note":"午餐"}"#,"2026-12-13").unwrap();
+            assert!(cx.update(|w, cx| view.update(cx, |s, cx| s.open_ai_draft(&wrong, w, cx))));
+            cx.run_until_parked();
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            cx.simulate_keystrokes("ctrl-a");
+            cx.simulate_input("35.50");
+            assert!(!cx.update(|w, cx| view.update(cx, |s, cx| s.open_ai_draft(&wrong, w, cx))));
+            click(cx, "review");
+            let point = cx.debug_bounds("done").unwrap().center();
+            let read = || worker.request(None).unwrap().recv().unwrap().unwrap();
+            assert_eq!(read().count, 0);
+            cx.simulate_click(point, Modifiers::default());
+            cx.simulate_click(point, Modifiers::default());
+            cx.run_until_parked();
+            let saved = read();
+            assert_eq!(saved.count, 1);
+            assert_eq!(saved.rows[0].fen, 3550);
+            assert_eq!(saved.rows[0].note, "午餐");
+        });
+    }
+    #[test]
     fn ai_prefill_requires_confirmation() {
         with_window(|worker, view, cx| {
             let mut e=expenses_track::draft::parse(r#"{"intent":"draft","amount":"35.50","kind":"支出","day":"2026-12-12","category":"餐饮","note":"麦当劳"}"#,"2026-12-13").unwrap();
