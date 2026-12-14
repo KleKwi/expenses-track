@@ -309,6 +309,46 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "实际等待 WinHTTP 的 30 秒响应超时"]
+    fn winhttp_silent_peer_times_out_without_retry() {
+        use std::{io::Read, net::TcpListener, sync::mpsc};
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut target =
+            Target::new(Protocol::OpenAi, "https://example.invalid", "fixture").unwrap();
+        target.endpoint = format!("http://{}/fixture", server.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let (done, release) = mpsc::channel();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut buf = [0; 2048];
+            let mut request = Vec::new();
+            while !String::from_utf8_lossy(&request).contains("silent-fixture") {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0 && request.len() < 16384);
+                request.extend_from_slice(&buf[..n]);
+            }
+            // Hold the socket open without sending headers or a status code.
+            release.recv_timeout(Duration::from_secs(65)).unwrap();
+            server.set_nonblocking(true).unwrap();
+            assert_eq!(
+                server.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+        let start = Instant::now();
+        let result = post(&target, "test-only", "silent-fixture");
+        let elapsed = start.elapsed();
+        done.send(()).unwrap();
+        peer.join().unwrap();
+        eprintln!("silent peer elapsed: {elapsed:?}");
+        assert_eq!(result, Err(TIMEOUT));
+        assert!((Duration::from_secs(25)..Duration::from_secs(45)).contains(&elapsed));
+    }
+    #[test]
     fn revoked_request_stops_before_network() {
         let mut s = Session::default();
         let t = || Target::new(Protocol::Claude, "https://example.invalid", "m").unwrap();
