@@ -1402,6 +1402,41 @@ mod native_ui {
         });
     }
     #[test]
+    #[ignore = "虚拟文件选择等待阶段的取消反馈计时，非万行解析或实机"]
+    fn picker_cancel_feedback_latency() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-3");
+            let mut samples = Vec::new();
+            for i in 0..31 {
+                click(cx, "pick-import");
+                assert!(cx.did_prompt_for_paths());
+                let target = cx.debug_bounds("cancel-preview").unwrap().center();
+                let start = std::time::Instant::now();
+                cx.simulate_click(target, Modifiers::default());
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("pick-import").is_some());
+                assert!(cx.debug_bounds("cancel-preview").is_none());
+                let elapsed = start.elapsed();
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.import_page.message, "已取消预览，未写入账本。")
+                });
+                if i > 0 {
+                    samples.push(elapsed)
+                }
+                cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| assert!(s.import_page.preview.is_none()));
+            }
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+            samples.sort();
+            println!("picker cancel p95={:?} max={:?}", samples[28], samples[29]);
+            assert!(samples[29] <= std::time::Duration::from_secs(1));
+        });
+    }
+    #[test]
     fn pending_import_allows_filter_input_and_ignores_late_picker() {
         with_window(|worker, view, cx| {
             click(cx, "nav-3");
