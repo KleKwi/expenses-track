@@ -833,7 +833,48 @@ mod native_ui {
     }
     #[test]
     fn settings_backup_cancel_then_replace() {
+        // Capture only this flow's output; parallel tests must not pollute the check.
+        const MARKER: &str = "ET-fixture-secret-83c4d599";
+        let check = |bytes: &[u8]| {
+            for needle in [
+                MARKER.as_bytes().to_vec(),
+                MARKER.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            ] {
+                assert!(
+                    !bytes.windows(needle.len()).any(|w| w == needle),
+                    "检测到测试凭据泄露"
+                );
+            }
+        };
+        if std::env::var_os("ET_BACKUP_CAPTURE_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "native_ui::settings_backup_cancel_then_replace",
+                    "--nocapture",
+                ])
+                .env("ET_BACKUP_CAPTURE_CHILD", "1")
+                .output()
+                .unwrap();
+            check(&out.stdout);
+            check(&out.stderr);
+            assert!(
+                out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                "{} {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
         with_window(|w, view, cx| {
+            use expenses_track::{
+                ai::Protocol,
+                authorization::{Session, Target},
+            };
+            let t = Target::new(Protocol::Claude, "https://fixture.invalid", "fixture").unwrap();
+            let mut session = Session::default();
+            session.enable(t.clone(), MARKER.into()).unwrap();
+            view.update(cx, |s, _| s.assistant.active = Some((t, Arc::new(session))));
             let dir =
                 std::env::temp_dir().join(format!("expenses-restore-ui-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
@@ -880,7 +921,16 @@ mod native_ui {
                 assert!(s.overview.is_none() && s.rows.is_empty() && !s.busy)
             });
             assert_eq!(w.request(None).unwrap().recv().unwrap().unwrap().count, 0);
-            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+            let files = std::fs::read_dir(&dir)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(files.len(), 2);
+            for file in files {
+                let bytes = std::fs::read(file.path()).unwrap();
+                assert!(bytes.starts_with(b"SQLite format 3\0"));
+                check(&bytes);
+            }
             std::fs::remove_dir_all(dir).unwrap();
         });
     }
