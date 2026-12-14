@@ -1570,6 +1570,26 @@ mod native_ui {
                     );
                 }
             }
+            let first = cx.debug_bounds("edit-0").unwrap();
+            let toolbar = cx.debug_bounds("action-0").unwrap();
+            for dy in [-2400., 2400.] {
+                cx.simulate_event(gpui::ScrollEvent {
+                    position: first.center(),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
+                    ..Default::default()
+                });
+                cx.run_until_parked();
+                assert_eq!(cx.debug_bounds("action-0").unwrap(), toolbar);
+                if dy < 0. {
+                    let last = cx.debug_bounds("edit-29").unwrap();
+                    assert!(
+                        last.bottom() <= px(900.) && last.center().y > first.center().y,
+                        "{last:?}"
+                    );
+                } else {
+                    assert_eq!(cx.debug_bounds("edit-0").unwrap(), first);
+                }
+            }
             click(cx, "date-0");
             view.read_with(cx, |s, _| assert_eq!(s.filters.menu, Some(0)));
             click(cx, "date-0");
