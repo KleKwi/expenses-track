@@ -27,10 +27,13 @@ fn validate(db: &Connection) -> rusqlite::Result<Snapshot> {
     if version >= 5 {
         expected.execute_batch(super::DIGEST_SCHEMA)?;
     }
+    if version >= 6 {
+        expected.execute_batch(super::FORMAT_SCHEMA)?;
+    }
     expected.execute_batch(META)?;
     let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
     if number("PRAGMA application_id")? != 1163415635
-        || !matches!(version, 2..=5)
+        || !matches!(version, 2..=6)
         || schema(db)? != schema(&expected)?
         || db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
         || db.prepare("PRAGMA foreign_key_check")?.exists([])?
@@ -135,7 +138,7 @@ impl Ledger {
         let v = stage
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
-        if v < 5 {
+        if v < 6 {
             stage
                 .execute_batch("PRAGMA foreign_keys=OFF")
                 .map_err(|e| e.to_string())?;
@@ -149,8 +152,13 @@ impl Ledger {
                     .execute_batch(super::IMPORT_EVENTS)
                     .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             }
+            if v < 5 {
+                stage
+                    .execute_batch(super::DIGEST_SCHEMA)
+                    .map_err(|e| format!("暂存备份升级失败：{e}"))?;
+            }
             stage
-                .execute_batch(super::DIGEST_SCHEMA)
+                .execute_batch(super::FORMAT_SCHEMA)
                 .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             if validate(&stage).as_ref().ok() != Some(confirmed) {
                 return Err("升级后的备份校验失败".into());

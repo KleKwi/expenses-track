@@ -16,6 +16,7 @@ pub const INCOME: &[&str] = &["工资", "其他", "未分类"];
 
 const IMPORT_SCHEMA: &str = include_str!("../migrations/0002_import.sql");
 const EVENT_SCHEMA: &str = include_str!("../migrations/0003_events.sql");
+const FORMAT_SCHEMA: &str = include_str!("../migrations/0006_statement_format.sql");
 const DIGEST_SCHEMA: &str = include_str!("../migrations/0005_digest.sql");
 #[test]
 fn digest_upgrade_preserves_legacy_batches() {
@@ -30,6 +31,28 @@ fn digest_upgrade_preserves_legacy_batches() {
     }
     db.execute_batch("INSERT INTO import_batches(id,template,base_revision) VALUES('a','ledger-v1',0),('b','ledger-v1',1)").unwrap();
     db.execute_batch(DIGEST_SCHEMA).unwrap();
+    db.execute_batch(FORMAT_SCHEMA).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM import_batches WHERE statement_format IS NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    assert!(
+        db.execute("UPDATE import_batches SET statement_format='unknown'", [])
+            .is_err()
+    );
+    assert_eq!(
+        db.execute(
+            "UPDATE import_batches SET statement_format='wechat' WHERE id='b'",
+            []
+        )
+        .unwrap(),
+        1
+    );
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM import_batches WHERE file_digest IS NULL",
@@ -97,6 +120,9 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version >= 4 {
         expected.execute_batch(IMPORT_EVENTS)?;
     }
+    if version >= 5 {
+        expected.execute_batch(DIGEST_SCHEMA)?;
+    }
     if backup::schema(&tx)? != backup::schema(&expected)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -109,7 +135,10 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version < 4 {
         tx.execute_batch(IMPORT_EVENTS)?;
     }
-    tx.execute_batch(DIGEST_SCHEMA)?;
+    if version < 5 {
+        tx.execute_batch(DIGEST_SCHEMA)?;
+    }
+    tx.execute_batch(FORMAT_SCHEMA)?;
     if tx.prepare("PRAGMA foreign_key_check")?.exists([])?
         || tx.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
     {
@@ -162,17 +191,18 @@ impl Ledger {
             tx.execute_batch(EVENT_SCHEMA)?;
             tx.execute_batch(IMPORT_EVENTS)?;
             tx.execute_batch(DIGEST_SCHEMA)?;
+            tx.execute_batch(FORMAT_SCHEMA)?;
             tx.commit()?;
         }
         let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
         if number("PRAGMA application_id")? != 1163415635
-            || !matches!(number("PRAGMA user_version")?, 1..=5)
+            || !matches!(number("PRAGMA user_version")?, 1..=6)
             || number("SELECT revision FROM ledger_meta WHERE singleton=1 AND currency='CNY'")? < 0
         {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let version = number("PRAGMA user_version")?;
-        if version < 5 {
+        if version < 6 {
             upgrade(&mut db, path, version)?;
         }
         let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
@@ -999,7 +1029,7 @@ mod tests {
         assert_eq!(
             db.0.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            5
+            6
         );
         assert!(
             db.0.execute(
@@ -1090,7 +1120,7 @@ mod tests {
                 .map(|e| e.path())
                 .find(|p| p.extension().unwrap() == "sqlite")
                 .unwrap();
-            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 5 })] {
+            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 6 })] {
                 let db =
                     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 assert_eq!(
