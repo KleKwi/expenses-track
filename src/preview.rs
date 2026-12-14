@@ -90,6 +90,7 @@ impl Preview {
                 _ => return Err("无效选择".into()),
             };
             rows.push(Posting {
+                event: None,
                 line: c.line as i64,
                 account: c.account.clone(),
                 external_id: c.external_id.clone(),

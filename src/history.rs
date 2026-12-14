@@ -11,7 +11,9 @@ fn add(t: &mut Totals, kind: String, fen: i64) {
     t.count += 1;
     if kind == "income" {
         t.income += i128::from(fen)
-    } else {
+    } else if kind == "refund" {
+        t.expense -= i128::from(fen)
+    } else if kind == "expense" {
         t.expense += i128::from(fen)
     }
 }
@@ -68,6 +70,7 @@ mod tests {
             rows: rows
                 .into_iter()
                 .map(|c| super::super::Posting {
+                    event: None,
                     line: c.line as i64,
                     account: c.account,
                     external_id: c.external_id,

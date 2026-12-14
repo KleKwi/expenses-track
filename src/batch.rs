@@ -2,7 +2,13 @@ use super::{Entry, Ledger, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportEvent {
+    Transfer,
+    Refund(Option<(String, String)>),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Posting {
+    pub event: Option<ImportEvent>,
     pub line: i64,
     pub account: String,
     pub external_id: String,
@@ -21,10 +27,17 @@ pub enum Receipt {
 }
 
 fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
-    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
+    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
     q.query_map([id], |r| {
         let reason: String = r.get(3)?;
         Ok(Posting {
+            event: match r.get::<_, Option<String>>(4)?.as_deref() {
+                Some("transfer") => Some(ImportEvent::Transfer),
+                Some("refund") => Some(ImportEvent::Refund(
+                    r.get::<_, Option<String>>(9)?.zip(r.get(10)?),
+                )),
+                _ => None,
+            },
             line: r.get(0)?,
             account: r.get(1)?,
             external_id: r.get(2)?,
@@ -96,20 +109,42 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
         "INSERT INTO import_batches(id,template,base_revision) VALUES(?1,'ledger-v1',?2)",
         params![b.id, b.revision],
     )?;
-    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=?1 AND name=?4 AND active=1),?5,'import') RETURNING id")?;
-    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10)")?;
+    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin,original_id) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=CASE WHEN ?1='income' THEN 'income' ELSE 'expense' END AND name=?4 AND active=1),?5,'import',?7) RETURNING id")?;
+    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12)")?;
     let mut skip=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES(?1,?2,?3,?4,?5)")?;
-    for p in &b.rows {
+    // 原单先写入，回执仍按源行号读取。
+    let linked = |p: &&Posting| matches!(p.event, Some(ImportEvent::Refund(Some(_))));
+    for p in b
+        .rows
+        .iter()
+        .filter(|p| !linked(p))
+        .chain(b.rows.iter().filter(linked))
+    {
+        if p.event.is_some() && p.action.is_err() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         match &p.action {
             Ok(e) => {
-                let kind = if e.income { "income" } else { "expense" };
+                let (kind, parent) = match &p.event {
+                    None => (if e.income { "income" } else { "expense" }, None),
+                    Some(ImportEvent::Transfer) if !e.income && e.category.is_empty() => {
+                        ("transfer", None)
+                    }
+                    Some(ImportEvent::Refund(key)) if !e.income => ("refund", key.as_ref()),
+                    _ => return Err(rusqlite::Error::InvalidQuery),
+                };
+                let original_id:Option<String>=match parent {
+None=>None,
+Some((account,id)) if account==super::transfer::LOCAL=>Some(id.clone()),
+Some((account,id))=>Some(db.query_row("SELECT entry_id FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''",params![account,id],|r|r.get(0))?),
+};
                 // Reuse the local ID, with the primary key as a transactional last defence.
                 let local = (p.account == super::transfer::LOCAL).then_some(&p.external_id);
                 if local.is_some() && p.external_id.trim().is_empty() {
                     return Err(rusqlite::Error::InvalidQuery);
                 }
                 let id: String = entry.query_row(
-                    params![kind, e.fen, e.day, e.category, e.note, local],
+                    params![kind, e.fen, e.day, e.category, e.note, local, original_id],
                     |r| r.get(0),
                 )?;
                 snapshot.execute(params![
@@ -122,7 +157,9 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
                     e.fen,
                     e.day,
                     e.category,
-                    e.note
+                    e.note,
+                    parent.map(|x| &x.0),
+                    parent.map(|x| &x.1)
                 ])?;
             }
             Err(reason) => {
@@ -136,10 +173,59 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn linked_batch_reorders_and_replays() {
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let make = |line: i64, event: Option<ImportEvent>| Posting {
+            line,
+            account: "source".into(),
+            external_id: line.to_string(),
+            action: Ok(Entry {
+                income: false,
+                day: "2026-01-01".into(),
+                category: if event == Some(ImportEvent::Transfer) {
+                    String::new()
+                } else {
+                    "交通".into()
+                },
+                fen: 100,
+                note: String::new(),
+            }),
+            event,
+        };
+        let mut b = Batch {
+            id: "events".into(),
+            revision: 0,
+            rows: vec![
+                make(
+                    1,
+                    Some(ImportEvent::Refund(Some(("source".into(), "9".into())))),
+                ),
+                make(2, Some(ImportEvent::Transfer)),
+                make(3, None),
+            ],
+        };
+        assert!(db.post_batch(&b).is_err());
+        assert_eq!(db.revision().unwrap(), 0);
+        b.rows[0].event = Some(ImportEvent::Refund(Some(("source".into(), "3".into()))));
+        assert_eq!(db.post_batch(&b).unwrap(), Receipt::Committed);
+        drop(db);
+        let mut db = Ledger::open(&path).unwrap();
+        assert_eq!(db.batch_rows("events").unwrap(), b.rows);
+        assert_eq!(db.post_batch(&b).unwrap(), Receipt::Replayed);
+        let all = db.search(&Default::default()).unwrap();
+        assert_eq!((all.count, all.expense, all.transfers), (3, 0, 100));
+        b.rows[0].event = Some(ImportEvent::Refund(None));
+        assert!(db.post_batch(&b).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn atomic_batch_and_exact_replay() {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();
         let p = Posting {
+            event: None,
             line: 3,
             account: "a".into(),
             external_id: "001".into(),

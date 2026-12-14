@@ -198,6 +198,7 @@ mod tests {
                 id: "batch".into(),
                 revision: source.revision().unwrap(),
                 rows: vec![Posting {
+                    event: None,
                     line: 1,
                     account: "@source".into(),
                     external_id: "+000123".into(),

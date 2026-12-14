@@ -84,7 +84,7 @@ pub use history::History;
 mod preview;
 #[path = "transfer.rs"]
 mod transfer;
-pub use batch::{Batch, Posting, Receipt};
+pub use batch::{Batch, ImportEvent, Posting, Receipt};
 pub use preview::{Item, Preview, Status, Totals};
 pub use transfer::decode_export;
 pub struct Ledger(Connection);
@@ -1082,6 +1082,7 @@ mod tests {
             id: "lost".into(),
             revision: 0,
             rows: vec![Posting {
+                event: None,
                 line: 3,
                 account: "a".into(),
                 external_id: "1".into(),
