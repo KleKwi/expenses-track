@@ -1757,6 +1757,22 @@ mod native_ui {
             assert!(edited[0].income);
             assert_eq!(edited[0].fen, 1299);
             click(cx, "delete-0");
+            for (busy, uncertain) in [(true, false), (false, true), (false, false)] {
+                view.update(cx, |s, cx| {
+                    s.busy = busy;
+                    s.uncertain = uncertain;
+                    cx.notify()
+                });
+                cx.run_until_parked();
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| assert_eq!(s.draft.is_some(), busy || uncertain));
+                let unchanged = rows();
+                assert_eq!(unchanged.len(), 1);
+                assert_eq!(unchanged[0].id, edited[0].id);
+                assert_eq!(unchanged[0].version, edited[0].version);
+            }
+            click(cx, "delete-0");
             click(cx, "back");
             assert_eq!(rows().len(), 1);
             click(cx, "delete-0");
