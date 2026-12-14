@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 calamine = "0.40.0"
 csv = "1.4.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 gpui = "0.3.0"
 gpui-widgets = "0.4.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
