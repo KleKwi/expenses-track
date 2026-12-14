@@ -84,6 +84,14 @@ impl Session {
         post(target, key, prompt)
     }
 }
+fn request_flags(_url: &url::Url) -> u32 {
+    // Only unit tests construct a plaintext loopback fixture; production always uses TLS.
+    #[cfg(test)]
+    if _url.scheme() == "http" && _url.host_str() == Some("127.0.0.1") {
+        return WINHTTP_FLAG_ESCAPE_DISABLE;
+    }
+    WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE
+}
 fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
     let url = &t.endpoint;
     let host = wide(url.host_str().ok_or(NETWORK)?);
@@ -119,7 +127,7 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
             null(),
             null(),
             null(),
-            WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE,
+            request_flags(url),
         );
         if raw.is_null() {
             return Err(NETWORK);
@@ -210,6 +218,95 @@ mod tests {
             assert!(status(code).is_err())
         }
         assert!(status(200).is_ok());
+    }
+    #[test]
+    fn winhttp_loopback_rejects_redirect_and_redacts_errors() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let sink = TcpListener::bind("127.0.0.1:0").unwrap();
+        sink.set_nonblocking(true).unwrap();
+        let location = format!(
+            "http://localhost:{}/other",
+            sink.local_addr().unwrap().port()
+        );
+        for protocol in [Protocol::OpenAi, Protocol::Claude] {
+            for code in [307, 401, 429, 504, 200] {
+                let server = TcpListener::bind("127.0.0.1:0").unwrap();
+                server.set_nonblocking(true).unwrap();
+                let mut target =
+                    Target::new(protocol, "https://example.invalid", "test-model").unwrap();
+                target.endpoint = format!("http://{}/fixture", server.local_addr().unwrap())
+                    .parse()
+                    .unwrap();
+                let response = format!(
+                    "HTTP/1.1 {code} Test\r\nLocation: {location}\r\nContent-Length: 11\r\nConnection: close\r\n\r\nfixture-key"
+                );
+                let peer = std::thread::spawn(move || {
+                    let start = Instant::now();
+                    let mut stream = loop {
+                        match server.accept() {
+                            Ok((s, _)) => break s,
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    && start.elapsed() < Duration::from_secs(5) =>
+                            {
+                                std::thread::yield_now()
+                            }
+                            Err(e) => panic!("{e}"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(4)))
+                        .unwrap();
+                    let mut bytes = Vec::new();
+                    let mut buf = [0; 2048];
+                    loop {
+                        let n = stream.read(&mut buf).unwrap();
+                        assert!(n > 0 && bytes.len() < 16384);
+                        bytes.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&bytes);
+                        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                            let length = head
+                                .lines()
+                                .find_map(|line| {
+                                    line.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .map(|v| v.trim().parse::<usize>().unwrap())
+                                })
+                                .unwrap();
+                            if body.len() >= length {
+                                assert!(
+                                    head.contains("fixture-key") && body.contains("fixture-prompt")
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    stream.write_all(response.as_bytes()).unwrap();
+                });
+                let mut session = Session::default();
+                session
+                    .enable(target.clone(), "fixture-key".into())
+                    .unwrap();
+                let permit = session.authorize(&target, Purpose::Draft).unwrap();
+                let result = session.request(permit, Purpose::Draft, "fixture-prompt");
+                peer.join().unwrap();
+                let expected = if code == 200 {
+                    protocol.response_text(b"fixture-key").unwrap_err()
+                } else {
+                    status(code).unwrap_err()
+                };
+                assert_eq!(result, Err(expected));
+                assert!(!expected.contains("fixture"));
+                assert_eq!(
+                    sink.accept().unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+            }
+        }
     }
     #[test]
     fn revoked_request_stops_before_network() {
