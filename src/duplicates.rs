@@ -103,6 +103,7 @@ mod tests {
     use Peer::*;
     fn row(line: usize, account: &str, note: &str) -> Candidate {
         Candidate {
+            manual_only: false,
             event: None,
             line,
             account: account.into(),

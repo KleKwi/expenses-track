@@ -8,6 +8,7 @@ pub enum Status {
     Existing,
     Conflict,
     Possible,
+    Manual,
     Invalid,
     Review,
     Skipped,
@@ -60,7 +61,7 @@ pub struct Preview {
 impl Preview {
     pub fn choose(&mut self, index: usize, keep: bool) -> Result<()> {
         let item = self.items.get_mut(index).ok_or("无效行")?;
-        if keep && !matches!(item.status, Status::New | Status::Possible) {
+        if keep && !matches!(item.status, Status::New | Status::Possible | Status::Manual) {
             return Err("该行不能直接入账".into());
         }
         item.selected = Some(keep);
@@ -238,6 +239,7 @@ if special_ids.contains(&c.line)
                         None,
                         None,
                     ),
+                    Decision::New if c.manual_only => (Status::Manual,"未关联原单，请确认退款金额及到账日期后保留",None,None),
                     Decision::New => (Status::New, "", None, Some(true)),
                     Decision::Possible(p) => (Status::Possible, "疑似重复", Some(p), None),
                     Decision::Conflict(p) => (Status::Conflict, "编号冲突", Some(p), None),
@@ -319,6 +321,7 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, event)| Candidate {
+                manual_only: false,
                 event,
                 line: i + 2,
                 account: super::super::transfer::LOCAL.into(),
@@ -374,6 +377,7 @@ mod tests {
         ] {
             db.save_event(id, &entry, Some(&event)).unwrap();
             let row = Candidate {
+                manual_only: false,
                 event: None,
                 line: 2,
                 account: super::super::transfer::LOCAL.into(),

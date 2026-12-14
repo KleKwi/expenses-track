@@ -626,7 +626,9 @@ impl Desktop {
                                                 !*keep
                                                     || matches!(
                                                         item.status,
-                                                        Status::New | Status::Possible
+                                                        Status::New
+                                                            | Status::Possible
+                                                            | Status::Manual
                                                     )
                                             })
                                             .map(|keep| {

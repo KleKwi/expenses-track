@@ -87,36 +87,57 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
     }
     Ok(data
         .iter()
-        .map(|row| Candidate {
-            event: None,
-            line: row.line,
-            account: format!("alipay:{account}"),
-            external_id: row.fields.get(9).map_or("", |id| id.trim()).into(),
-            state: columns(row).map_or(Outcome::Invalid("支付宝列数不符"), classify),
+        .map(|row| {
+            let fields = columns(row);
+            let refund = fields.is_some_and(|f| {
+                f[8].trim() == "退款成功"
+                    && matches!(f[5].trim(), "收入" | "不计收支")
+                    && f[1].contains("退款")
+            });
+            let state = fields.map_or(Outcome::Invalid("支付宝列数不符"), |f| {
+                classify(f, refund)
+            });
+            let manual_only = refund && matches!(state, Outcome::Ready(_));
+            Candidate {
+                manual_only,
+                event: manual_only.then_some(crate::storage::ImportEvent::Refund(None)),
+                line: row.line,
+                account: format!("alipay:{account}"),
+                external_id: row.fields.get(9).map_or("", |id| id.trim()).into(),
+                state,
+            }
         })
         .collect())
 }
 
-fn classify(f: &[String]) -> Outcome {
-    match f[8].trim() {
-        "交易关闭" | "交易失败" | "支付失败" => return Outcome::Skipped("交易未成功"),
-        "交易成功" | "支付成功" => {}
-        _ => return Outcome::Review("支付宝交易状态需核对"),
-    }
-    let income = match f[5].trim() {
-        "收入" => true,
-        "支出" => false,
-        _ => return Outcome::Review("非普通收支"),
+fn classify(f: &[String], refund: bool) -> Outcome {
+    let income = if refund {
+        false
+    } else {
+        match f[8].trim() {
+            "交易关闭" | "交易失败" | "支付失败" => {
+                return Outcome::Skipped("交易未成功");
+            }
+            "交易成功" | "支付成功" => {}
+            _ => return Outcome::Review("支付宝交易状态需核对"),
+        }
+        let income = match f[5].trim() {
+            "收入" => true,
+            "支出" => false,
+            _ => return Outcome::Review("非普通收支"),
+        };
+        if [1, 4, 11].iter().any(|&i: &usize| {
+            [
+                "退款", "退回", "退货", "转账", "还款", "充值", "提现", "理财", "红包", "撤销",
+                "冲正",
+            ]
+            .iter()
+            .any(|word| f[i].contains(*word))
+        }) {
+            return Outcome::Review("特殊交易需核对");
+        }
+        income
     };
-    if [1, 4, 11].iter().any(|&i: &usize| {
-        [
-            "退款", "退回", "退货", "转账", "还款", "充值", "提现", "理财", "红包", "撤销", "冲正",
-        ]
-        .iter()
-        .any(|word| f[i].contains(*word))
-    }) {
-        return Outcome::Review("特殊交易需核对");
-    }
     if f[9].trim().is_empty() || f[9].trim() == "-" {
         return Outcome::Review("缺少支付宝交易订单号");
     }
@@ -188,6 +209,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn refund_requires_manual_selection_and_replays() {
+        let data = sample()
+            .replace("交易成功", "退款成功")
+            .replace("餐饮美食", "退款")
+            .replace("支出", "不计收支");
+        let dir = std::env::temp_dir().join(format!(
+            "refund-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let db = crate::storage::Worker::start(dir.join("test.db")).unwrap();
+        let preview = || {
+            db.preview(decode(data.as_bytes()).unwrap())
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap()
+        };
+        let mut p = preview();
+        assert_eq!(p.totals().pending, 1);
+        assert!(p.batch().is_err());
+        p.choose(0, true).unwrap();
+        assert_eq!(p.totals().expense, -120);
+        db.post_batch(p.batch().unwrap())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(preview().items[0].status, crate::storage::Status::Existing);
+        db.shutdown().unwrap();
+        std::fs::remove_file(dir.join("test.db")).unwrap();
+        std::fs::remove_file(dir.join("test.lock")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn conservative_outcomes() {
         let state = |a: &str, b: &str| {

@@ -6,6 +6,7 @@ use crate::{
 };
 #[derive(Debug)]
 pub struct Candidate {
+    pub manual_only: bool,
     pub event: Option<crate::storage::ImportEvent>,
     pub line: usize,
     pub account: String,
@@ -45,6 +46,7 @@ pub fn ledger_v1(rows: &[SourceRow]) -> Result<Vec<Candidate>, &'static str> {
     Ok(data
         .iter()
         .map(|r| Candidate {
+            manual_only: false,
             event: None,
             line: r.line,
             account: r.fields.first().map_or("", |s| s.trim()).into(),

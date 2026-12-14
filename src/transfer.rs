@@ -222,6 +222,7 @@ pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
             _ => return Err("导出记录类型或关联无效".into()),
         };
         Ok(Candidate {
+            manual_only: false,
             event,
             line: row.line,
             account,
