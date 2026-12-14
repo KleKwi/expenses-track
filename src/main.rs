@@ -792,6 +792,31 @@ mod native_ui {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn settings_category_toggle() {
+        with_window(|w, view, cx| {
+            click(cx, "nav-4");
+            click(cx, "categories");
+            click(cx, "toggle0");
+            click(cx, "cat-back");
+            assert!(w.catalog().unwrap().recv().unwrap().unwrap().items[0].active);
+            for active in [false, true] {
+                click(cx, "toggle0");
+                click(cx, "cat-save");
+                view.read_with(cx, |s, _| assert_eq!(s.catalog.items[0].active, active));
+                assert_eq!(
+                    w.catalog().unwrap().recv().unwrap().unwrap().items[0].active,
+                    active
+                );
+            }
+            click(cx, "cat-switch");
+            click(cx, "cat-add");
+            click(cx, "cat-save");
+            view.read_with(cx, |s, _| assert!(s.settings.message.contains("不能为空")));
+            click(cx, "cat-back");
+            click(cx, "cat-back");
+        });
+    }
+    #[test]
     fn settings_backup_cancel_then_replace() {
         with_window(|w, view, cx| {
             let dir =

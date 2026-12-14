@@ -1,0 +1,248 @@
+use super::*;
+use expenses_track::storage::{Catalog, Category, CategoryChange};
+const SIZE: usize = 5;
+pub(crate) struct Editor {
+    income: bool,
+    page: usize,
+    form: Option<Form>,
+}
+enum Form {
+    Name(Option<Category>, Entity<TextInput>),
+    Toggle(Category),
+}
+impl Editor {
+    fn items<'a>(&self, c: &'a Catalog) -> impl Iterator<Item = &'a Category> {
+        let income = self.income;
+        c.items.iter().filter(move |x| x.income == income)
+    }
+}
+impl Desktop {
+    pub(super) fn load_categories(&mut self, cx: &mut Context<Self>) {
+        self.settings.stage = Stage::Categories(Editor {
+            income: false,
+            page: 0,
+            form: None,
+        });
+        self.category_job(None, cx)
+    }
+    fn category_job(&mut self, change: Option<CategoryChange>, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(w) = &self.worker else {
+            self.settings.message = "账本不可用".into();
+            return;
+        };
+        let saving = change.is_some();
+        let rx = match change {
+            Some(c) => w.change_category(self.catalog.revision, c),
+            None => w.catalog(),
+        };
+        let rx = match rx {
+            Ok(rx) => rx,
+            Err(e) => {
+                self.settings.message = e;
+                return;
+            }
+        };
+        self.busy = true;
+        self.settings.message = "正在处理分类…".into();
+        let task = cx.background_executor().spawn(async move {
+            rx.recv()
+                .unwrap_or_else(|_| Err("未收到回执，请重新进入分类管理核对".into()))
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |s, cx| {
+                s.busy = false;
+                match result {
+                    Err(e) => s.settings.message = e,
+                    Ok(c) => {
+                        s.catalog = c;
+                        if let Stage::Categories(editor) = &mut s.settings.stage {
+                            if let Some(Form::Name(None, _)) = editor.form {
+                                editor.page =
+                                    editor.items(&s.catalog).count().saturating_sub(1) / SIZE;
+                            }
+                            editor.form = None;
+                        }
+                        if saving {
+                            s.overview = None;
+                            s.rows.clear();
+                            s.filters = crate::Filters::new(cx);
+                            s.applied = Default::default();
+                            s.pages = 1;
+                            s.assistant.cancel();
+                            s.settings.message =
+                                "分类已保存 · 账单筛选已重置，导入前请重新预览".into()
+                        } else {
+                            s.settings.message = "分类管理 · 停用不会删除历史流水".into()
+                        }
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    pub(super) fn category_panel(&self, e: &Editor, cx: &mut Context<Self>) -> Div {
+        let direction = if e.income { "收入" } else { "支出" };
+        let row = || div().flex().items_center().gap_3();
+        let action = |id: &'static str, label: &'static str| {
+            button(id, label).on_click(cx.listener(move |s, _, _, cx| {
+                if s.busy {
+                    return;
+                }
+                let Stage::Categories(e) = &mut s.settings.stage else {
+                    return;
+                };
+                match id {
+                    "cat-back" => {
+                        if e.form.take().is_none() {
+                            s.settings.reset()
+                        } else {
+                            s.settings.message = "已取消修改".into()
+                        }
+                    }
+                    "cat-switch" => {
+                        e.income = !e.income;
+                        e.page = 0
+                    }
+                    "cat-prev" => e.page = e.page.saturating_sub(1),
+                    "cat-next" => e.page += 1,
+                    "cat-add" => e.form = Some(Form::Name(None, cx.new(input::ime_input))),
+                    "cat-save" => {
+                        let change = match &e.form {
+                            Some(Form::Name(target, field)) => {
+                                let name = field.read(cx).text().to_string();
+                                match target {
+                                    Some(t) => CategoryChange::Rename {
+                                        id: t.id.clone(),
+                                        name,
+                                    },
+                                    None => CategoryChange::Add {
+                                        income: e.income,
+                                        name,
+                                    },
+                                }
+                            }
+                            Some(Form::Toggle(t)) => CategoryChange::SetActive {
+                                id: t.id.clone(),
+                                active: !t.active,
+                            },
+                            None => return,
+                        };
+                        s.category_job(Some(change), cx)
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            }))
+        };
+        let panel = div()
+            .p_5()
+            .bg(rgb(theme::SURFACE))
+            .rounded_md()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(format!("{direction}分类"));
+        if let Some(form) = &e.form {
+            return match form {
+                Form::Name(target, field) => panel
+                    .child(
+                        target
+                            .as_ref()
+                            .map(|t| format!("修改「{}」· 历史流水将同步显示新名称", t.name))
+                            .unwrap_or_else(|| "新增分类名称".into()),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "cat-input".into())
+                            .child(field.clone()),
+                    ),
+                Form::Toggle(t) => panel.child(format!(
+                    "{}「{}」？历史流水仍保留关联。",
+                    if t.active { "停用" } else { "重新启用" },
+                    t.name
+                )),
+            }
+            .child(
+                row()
+                    .child(action("cat-back", "取消"))
+                    .child(action("cat-save", "确认保存")),
+            );
+        }
+        let pages = e.items(&self.catalog).count().div_ceil(SIZE).max(1);
+        let mut panel = panel.child(
+            row()
+                .child(action(
+                    "cat-switch",
+                    if e.income {
+                        "切换到支出"
+                    } else {
+                        "切换到收入"
+                    },
+                ))
+                .child(action("cat-add", "新增分类"))
+                .child(action("cat-back", "返回设置")),
+        );
+        for (i, t) in e
+            .items(&self.catalog)
+            .skip(e.page * SIZE)
+            .take(SIZE)
+            .enumerate()
+        {
+            let mut line = row()
+                .child(div().flex_1().truncate().child(t.name.clone()))
+                .child(if t.active { "启用中" } else { "已停用" });
+            if t.name != "未分类" {
+                for rename in [true, false] {
+                    let t = t.clone();
+                    let id = if rename {
+                        ["rename0", "rename1", "rename2", "rename3", "rename4"][i]
+                    } else {
+                        ["toggle0", "toggle1", "toggle2", "toggle3", "toggle4"][i]
+                    };
+                    line = line.child(
+                        button(
+                            id,
+                            if rename {
+                                "改名"
+                            } else if t.active {
+                                "停用"
+                            } else {
+                                "启用"
+                            },
+                        )
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            if s.busy {
+                                return;
+                            }
+                            if let Stage::Categories(e) = &mut s.settings.stage {
+                                e.form = Some(if rename {
+                                    let field = cx.new(input::ime_input);
+                                    field.update(cx, |f, cx| f.set_text(t.name.clone(), w, cx));
+                                    Form::Name(Some(t.clone()), field)
+                                } else {
+                                    Form::Toggle(t.clone())
+                                });
+                                cx.notify()
+                            }
+                        })),
+                    )
+                }
+            }
+            panel = panel.child(line)
+        }
+        panel.child(
+            row()
+                .when(e.page > 0, |r| r.child(action("cat-prev", "上一页")))
+                .child(format!("{} / {pages}", e.page + 1))
+                .when(e.page + 1 < pages, |r| {
+                    r.child(action("cat-next", "下一页"))
+                }),
+        )
+    }
+}
