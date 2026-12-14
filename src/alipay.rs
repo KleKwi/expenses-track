@@ -135,6 +135,18 @@ fn classify(f: &[String], special: bool) -> Outcome {
     let income = if special {
         false
     } else {
+        match (f[1].trim(), f[5].trim(), f[8].trim()) {
+            ("信用借还", "不计收支", "还款成功") => {
+                return Outcome::Review("信用还款可能重复计算消费，请核对本金、利息及手续费");
+            }
+            ("账户存取", "不计收支", "交易成功") => {
+                return Outcome::Review("账户存取需核对资金归属，不能直接认定为本人划转");
+            }
+            ("转账红包", "收入", "交易成功") => {
+                return Outcome::Review("转账红包需区分实际收入、代收和垫付返还");
+            }
+            _ => (),
+        }
         match f[8].trim() {
             "交易关闭" | "交易失败" | "支付失败" => {
                 return Outcome::Skipped("交易未成功");
@@ -155,7 +167,13 @@ fn classify(f: &[String], special: bool) -> Outcome {
             .iter()
             .any(|word| f[i].contains(*word))
         }) {
-            return Outcome::Review("特殊交易需核对");
+            return Outcome::Review(if [4, 11].iter().any(|&i: &usize| f[i].contains("还款")) {
+                "含还款信息，请区分已记消费和单独收取的费用"
+            } else if [4, 11].iter().any(|&i: &usize| f[i].contains("充值")) {
+                "含充值信息，请核对是否已在实际消费时记账"
+            } else {
+                "特殊交易需核对"
+            });
         }
         income
     };
@@ -256,6 +274,28 @@ mod tests {
         ] {
             let c = parse(kind, status, direction);
             assert!(c.event.is_none() && matches!(c.state, Outcome::Review(_)));
+        }
+    }
+    #[test]
+    fn ambiguous_movements_explain_why_they_are_not_posted() {
+        for (kind, direction, status, keyword, reason) in [
+            ("信用借还", "不计收支", "还款成功", "还款", "信用还款"),
+            ("账户存取", "不计收支", "交易成功", "提现", "账户存取"),
+            ("转账红包", "收入", "交易成功", "红包", "转账红包"),
+            ("商业服务", "支出", "交易成功", "还款", "含还款"),
+            ("文化休闲", "支出", "交易成功", "充值", "含充值"),
+        ] {
+            let data = sample()
+                .replace("餐饮美食", kind)
+                .replace("支出", direction)
+                .replace("交易成功", status)
+                .replace("茶,点", keyword);
+            let c = decode(data.as_bytes()).unwrap().remove(0);
+            assert!(
+                matches!(c.state,Outcome::Review(s) if s.starts_with(reason))
+                    && !c.manual_only
+                    && c.event.is_none()
+            );
         }
     }
     #[test]
