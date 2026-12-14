@@ -1022,6 +1022,8 @@ mod native_ui {
                 .unwrap()
                 .path();
             let entry = Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 day: "2026-01-02".into(),
                 category: "餐饮".into(),
@@ -1090,6 +1092,8 @@ mod native_ui {
                 .request(Some(Change::Create(
                     "private-id".into(),
                     Entry {
+                        merchant: None,
+                        occurred_time: None,
                         income: false,
                         fen: 1299,
                         category: "餐饮".into(),
@@ -1156,6 +1160,8 @@ mod native_ui {
             });
             cx.run_until_parked();
             let entry = Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 fen: 1299,
                 category: "餐饮".into(),
@@ -1286,6 +1292,8 @@ mod native_ui {
             let dir = std::env::temp_dir().join(format!("expenses-csv-ui-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
             let entry = Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 day: "2026-01-02".into(),
                 category: "餐饮".into(),
@@ -1504,6 +1512,8 @@ mod native_ui {
                 [("out", false, 1299, "餐饮"), ("in", true, 800, "工资")]
             {
                 let entry = Entry {
+                    merchant: None,
+                    occurred_time: None,
                     income,
                     fen,
                     category: category.into(),
@@ -1592,6 +1602,8 @@ mod native_ui {
                     .request(Some(Change::Create(
                         id.into(),
                         Entry {
+                            merchant: None,
+                            occurred_time: None,
                             day: day.into(),
                             income,
                             fen: 100,
@@ -1667,6 +1679,8 @@ mod native_ui {
         with_window(|worker, view, cx| {
             for i in 0..31 {
                 let e = Entry {
+                    merchant: None,
+                    occurred_time: None,
                     income: false,
                     fen: 100 + i,
                     day: if i == 0 { "2026-01-01" } else { "2026-01-02" }.into(),

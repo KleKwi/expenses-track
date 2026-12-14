@@ -96,6 +96,8 @@ fn parse_choices(text: &str, today: &str, expenses: &[&str], incomes: &[&str]) -
         return Err("备注过长或含控制字符，请手填");
     }
     Ok(Entry {
+        merchant: None,
+        occurred_time: None,
         income,
         fen,
         day: day.into(),

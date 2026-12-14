@@ -232,6 +232,8 @@ mod tests {
             let mut db = Ledger::open(&p).unwrap();
             let confirmed = db.snapshot(&source).unwrap();
             let entry = Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 day: "2026-01-02".into(),
                 category: "餐饮".into(),
@@ -297,6 +299,8 @@ mod tests {
         drop(fixture);
         let mut db = Ledger::open(&p).unwrap();
         let entry = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: "2026-01-02".into(),
             category: "餐饮".into(),
@@ -346,6 +350,8 @@ mod tests {
         let info = db.snapshot(&source).unwrap();
         let bytes = fs::read(&source).unwrap();
         let entry = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: "2026-01-02".into(),
             category: "餐饮".into(),
@@ -381,6 +387,8 @@ mod tests {
         let safe = temp();
         let mut db = Ledger::open(&p).unwrap();
         let e = Entry {
+            merchant: Some("面馆".into()),
+            occurred_time: Some("12:30:59".into()),
             income: false,
             day: "2026-01-02".into(),
             category: "餐饮".into(),
@@ -388,8 +396,6 @@ mod tests {
             note: "午饭".into(),
         };
         db.save("a", &e).unwrap();
-        db.0.execute_batch("UPDATE entries SET merchant='面馆',occurred_time='12:30:59'")
-            .unwrap();
         let info = db.snapshot(&source).unwrap();
         db.save("b", &e).unwrap();
         assert!(db.restore(&source, &info, &source).is_err());
@@ -469,6 +475,8 @@ mod tests {
         let out = temp();
         let mut db = Ledger::open(&p).unwrap();
         let e = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: "2026-01-02".into(),
             category: "餐饮".into(),

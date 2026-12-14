@@ -80,6 +80,7 @@ impl Ledger {
         if !valid_day(start) || !valid_day(end) || start > end {
             return Err("导出日期范围无效".into());
         }
+        if tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.income,f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code())]).map_err(sql_error)? {return Err("当前 CSV 格式不能保留商户或时间，请使用完整备份".into());}
         let v2 = tx
             .prepare(&format!(
                 "SELECT 1 {FILTER_BASE} AND kind IN ('refund','transfer') LIMIT 1"
@@ -247,6 +248,8 @@ pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
             account,
             external_id,
             state: Outcome::Ready(Entry {
+                merchant: None,
+                occurred_time: None,
                 day: day.clone(),
                 income,
                 fen: Money::parse_yuan(amount)?.fen(),
@@ -265,6 +268,8 @@ mod tests {
 
     fn fixture(fen: i64, day: &str) -> Entry {
         Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: day.into(),
             category: "交通".into(),

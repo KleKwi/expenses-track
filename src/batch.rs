@@ -29,7 +29,7 @@ pub enum Receipt {
 }
 
 fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
-    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
+    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id,merchant,occurred_time FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
     q.query_map([id], |r| {
         let reason: String = r.get(3)?;
         Ok(Posting {
@@ -45,6 +45,8 @@ fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
             external_id: r.get(2)?,
             action: if reason.is_empty() {
                 Ok(Entry {
+                    merchant: r.get(11)?,
+                    occurred_time: r.get(12)?,
                     income: r.get::<_, String>(4)? == "income",
                     fen: r.get(5)?,
                     day: r.get(6)?,
@@ -133,8 +135,8 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
         "INSERT INTO import_batches(id,template,base_revision,file_digest,statement_format) VALUES(?1,'ledger-v1',?2,?3,?4)",
         params![b.id, b.revision,b.file_digest.as_ref().map(|d|d.as_slice()),b.format.map(|f|f.code())],
     )?;
-    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin,original_id) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=CASE WHEN ?1='income' THEN 'income' ELSE 'expense' END AND name=?4 AND active=1),?5,'import',?7) RETURNING id")?;
-    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12)")?;
+    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin,original_id,merchant,occurred_time) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=CASE WHEN ?1='income' THEN 'income' ELSE 'expense' END AND name=?4 AND active=1),?5,'import',?7,?8,?9) RETURNING id")?;
+    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id,merchant,occurred_time) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12,?13,?14)")?;
     let mut skip=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES(?1,?2,?3,?4,?5)")?;
     // 原单先写入，回执仍按源行号读取。
     let linked = |p: &&Posting| matches!(p.event, Some(ImportEvent::Refund(Some(_))));
@@ -168,7 +170,17 @@ Some((account,id))=>Some(db.query_row("SELECT entry_id FROM import_rows WHERE ac
                     return Err(rusqlite::Error::InvalidQuery);
                 }
                 let id: String = entry.query_row(
-                    params![kind, e.fen, e.day, e.category, e.note, local, original_id],
+                    params![
+                        kind,
+                        e.fen,
+                        e.day,
+                        e.category,
+                        e.note,
+                        local,
+                        original_id,
+                        e.merchant,
+                        e.occurred_time
+                    ],
                     |r| r.get(0),
                 )?;
                 snapshot.execute(params![
@@ -183,7 +195,9 @@ Some((account,id))=>Some(db.query_row("SELECT entry_id FROM import_rows WHERE ac
                     e.category,
                     e.note,
                     parent.map(|x| &x.0),
-                    parent.map(|x| &x.1)
+                    parent.map(|x| &x.1),
+                    e.merchant,
+                    e.occurred_time
                 ])?;
             }
             Err(reason) => {
@@ -205,6 +219,8 @@ mod tests {
             account: "source".into(),
             external_id: line.to_string(),
             action: Ok(Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 day: "2026-01-01".into(),
                 category: if event == Some(ImportEvent::Transfer) {
@@ -262,6 +278,8 @@ mod tests {
                     account: "wechat:pay".into(),
                     external_id: line.to_string(),
                     action: Ok(Entry {
+                        merchant: Some("地铁".into()),
+                        occurred_time: Some("09:01:02".into()),
                         income: false,
                         day: "2026-01-01".into(),
                         fen: 100 + line,
@@ -329,6 +347,8 @@ mod tests {
             account: "a".into(),
             external_id: "001".into(),
             action: Ok(Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 fen: 101,
                 day: "2024-02-29".into(),

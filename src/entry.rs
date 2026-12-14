@@ -424,6 +424,11 @@ impl Desktop {
                                     return;
                                 };
                                 let e = Entry {
+                                    merchant: d.original.as_ref().and_then(|r| r.merchant.clone()),
+                                    occurred_time: d
+                                        .original
+                                        .as_ref()
+                                        .and_then(|r| r.occurred_time.clone()),
                                     income: f.income,
                                     day: format!("{y:04}-{m:02}-{day:02}"),
                                     category: f
@@ -633,6 +638,8 @@ mod tests {
             id: "row".into(),
             version: 1,
             entry: Entry {
+                merchant: None,
+                occurred_time: None,
                 income: false,
                 category: "旧分类".into(),
                 day: "2026-02-01".into(),

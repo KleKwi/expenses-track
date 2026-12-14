@@ -364,6 +364,8 @@ fn classify(fields: &[String], id: &str, special: bool) -> super::Outcome {
         return Review("微信备注过长或含控制字符");
     }
     Ready(crate::storage::Entry {
+        merchant: None,
+        occurred_time: None,
         income,
         day: day.into(),
         fen,

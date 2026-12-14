@@ -111,6 +111,8 @@ mod tests {
         assert!(db.change_category(1, add(false, "　")).is_err());
         db.change_category(1, add(true, "宠物")).unwrap();
         let mut e = Entry {
+            merchant: None,
+            occurred_time: None,
             day: "2026-01-01".into(),
             income: false,
             category: "宠物".into(),

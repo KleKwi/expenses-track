@@ -211,6 +211,8 @@ fn classify(f: &[String], special: bool) -> Outcome {
         _ => "未分类",
     };
     Outcome::Ready(Entry {
+        merchant: None,
+        occurred_time: None,
         income,
         day: day.into(),
         fen: amount.fen(),

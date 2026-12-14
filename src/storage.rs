@@ -230,6 +230,8 @@ impl Ledger {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    pub merchant: Option<String>,
+    pub occurred_time: Option<String>,
     pub income: bool,
     pub day: String,
     pub category: String,
@@ -291,10 +293,10 @@ impl Ledger {
             .map_err(|_| Failure::Write)?;
         let changed=if let Some(e)=replacement {
 let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::Write)?;
-            tx.execute("UPDATE entries SET kind=?3, amount_fen=?4, occurred_day=?5, note=?6,
+            tx.execute("UPDATE entries SET kind=?3, amount_fen=?4, occurred_day=?5, note=?6,merchant=?8,occurred_time=?9,
                 category_id=(SELECT id FROM categories WHERE direction=CASE WHEN ?3='income' THEN 'income' ELSE 'expense' END AND name=?7 AND (active=1 OR categories.id=entries.category_id)),
                 version=version+1,updated_at=CURRENT_TIMESTAMP
-                WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version,kind,e.fen,e.day,e.note,category])
+                WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version,kind,e.fen,e.day,e.note,category,e.merchant,e.occurred_time])
         }else{
             tx.execute("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,version=version+1
                 WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version])
@@ -315,14 +317,24 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (kind, original, category) = event_fields(e, event)?;
-        let args = params![id, kind, e.fen, e.day, category, e.note, original];
-        let same=tx.query_row("SELECT kind=?2 AND amount_fen=?3 AND occurred_day=?4 AND name IS ?5 AND note=?6 AND original_id IS ?7 FROM operations o JOIN entries e ON e.id=o.result_id LEFT JOIN categories c ON c.id=e.category_id WHERE operation_id=?1",args,|r|r.get::<_,bool>(0)).optional()?;
+        let args = params![
+            id,
+            kind,
+            e.fen,
+            e.day,
+            category,
+            e.note,
+            original,
+            e.merchant,
+            e.occurred_time
+        ];
+        let same=tx.query_row("SELECT kind=?2 AND amount_fen=?3 AND occurred_day=?4 AND name IS ?5 AND note=?6 AND original_id IS ?7 AND merchant IS ?8 AND occurred_time IS ?9 FROM operations o JOIN entries e ON e.id=o.result_id LEFT JOIN categories c ON c.id=e.category_id WHERE operation_id=?1",args,|r|r.get::<_,bool>(0)).optional()?;
         match same {
             Some(true) => return Ok(()),
             Some(false) => return Err(rusqlite::Error::InvalidQuery),
             None => {}
         }
-        tx.execute("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,original_id) VALUES(?1,?2,?3,?4,(SELECT id FROM categories WHERE direction=CASE WHEN ?2='income' THEN 'income' ELSE 'expense' END AND name=?5 AND active=1),?6,?7)",args)?;
+        tx.execute("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,original_id,merchant,occurred_time) VALUES(?1,?2,?3,?4,(SELECT id FROM categories WHERE direction=CASE WHEN ?2='income' THEN 'income' ELSE 'expense' END AND name=?5 AND active=1),?6,?7,?8,?9)",args)?;
         tx.execute(
             "INSERT INTO operations(operation_id,result_id) VALUES(?1,?1)",
             [id],
@@ -380,7 +392,7 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         result.page = f.page.min(result.pages() - 1);
         {
             let offset = result.page * PAGE_SIZE;
-            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id {base} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
+            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id,e.merchant,e.occurred_time {base} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
             result.rows = q
                 .query_map(args, |r| {
                     Ok(Row {
@@ -392,6 +404,8 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
                         id: r.get(5)?,
                         version: r.get(6)?,
                         entry: Entry {
+                            merchant: r.get(9)?,
+                            occurred_time: r.get(10)?,
                             income: r.get(0)?,
                             day: r.get(1)?,
                             category: r.get(2)?,
@@ -661,6 +675,8 @@ mod tests {
     fn persist_retry_and_rollback() {
         let p = temp();
         let e = Entry {
+            merchant: Some("面馆".into()),
+            occurred_time: Some("12:05:30".into()),
             income: false,
             day: "2024-02-29".into(),
             category: "餐饮".into(),
@@ -672,6 +688,12 @@ mod tests {
             db.save("a", &e).unwrap();
             db.save("a", &e).unwrap();
             let mut bad = e.clone();
+            bad.merchant = None;
+            assert!(db.save("a", &bad).is_err());
+            bad = e.clone();
+            bad.occurred_time = None;
+            assert!(db.save("a", &bad).is_err());
+            bad = e.clone();
             bad.fen = 30;
             assert!(db.save("a", &bad).is_err());
             bad.day = "2023-02-29".into();
@@ -698,6 +720,8 @@ mod tests {
         let p = temp();
         let first = Worker::start(p.clone()).unwrap();
         let entry = Entry {
+            merchant: None,
+            occurred_time: None,
             income: true,
             day: "2026-12-13".into(),
             category: "工资".into(),
@@ -816,6 +840,8 @@ mod tests {
         };
         let (start, end) = db.search(&f).unwrap().range.unwrap();
         let mut e = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: start.clone(),
             category: "餐饮".into(),
@@ -866,6 +892,8 @@ mod tests {
         let p = temp();
         let mut db = Ledger::open(&p).unwrap();
         let mut e = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: "2026-01-01".into(),
             category: "餐饮".into(),
@@ -910,6 +938,8 @@ mod tests {
         let p = temp();
         let mut db = Ledger::open(&p).unwrap();
         let mut e = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: "2026-01-01".into(),
             fen: 29,
@@ -983,6 +1013,8 @@ mod tests {
         let p = temp();
         let mut db = Ledger::open(&p).unwrap();
         let mut e = Entry {
+            merchant: None,
+            occurred_time: None,
             income: false,
             day: "2026-11-01".into(),
             category: "餐饮".into(),
@@ -1030,6 +1062,8 @@ mod tests {
             db.save(
                 &format!("order-{n}"),
                 &Entry {
+                    merchant: None,
+                    occurred_time: None,
                     day: "2026-01-01".into(),
                     income: false,
                     category: "餐饮".into(),
@@ -1333,6 +1367,8 @@ mod tests {
                 account: "a".into(),
                 external_id: "1".into(),
                 action: Ok(Entry {
+                    merchant: None,
+                    occurred_time: None,
                     income: true,
                     day: "2024-02-29".into(),
                     category: "工资".into(),

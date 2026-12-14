@@ -182,7 +182,7 @@ impl Ledger {
             .map(|c| (c.income, c.name))
             .collect();
         let mut local = tx.prepare(
-            "SELECT e.id,e.kind='income',e.occurred_day,coalesce(c.name,''),e.amount_fen,e.note,e.kind,e.original_id,p.account,p.external_id
+            "SELECT e.id,e.kind='income',e.occurred_day,coalesce(c.name,''),e.amount_fen,e.note,e.kind,e.original_id,p.account,p.external_id,e.merchant AS merchant,e.occurred_time AS occurred_time
             FROM entries e LEFT JOIN categories c ON c.id=e.category_id LEFT JOIN import_rows p ON p.entry_id=e.original_id WHERE e.id=?1",
         )?;
         let mut special_ids = HashSet::new();
@@ -190,7 +190,7 @@ impl Ledger {
         let mut original = HashMap::new();
         let mut live = HashMap::new();
         let mut lines = HashMap::new();
-        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,category,amount_fen,note,kind,NULL,original_account,original_external_id FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
+        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,category,amount_fen,note,kind,NULL,original_account,original_external_id,merchant,occurred_time FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
         for c in &rows {
             if let Outcome::Ready(e) = &c.state {
                 lines.insert(c.line, e);
@@ -226,7 +226,7 @@ impl Ledger {
                 }
             }
         }
-        let mut active=tx.prepare("SELECT e.id,kind='income',occurred_day,name,amount_fen,note FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL AND kind IN ('income','expense') ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC")?;
+        let mut active=tx.prepare("SELECT e.id,kind='income',occurred_day,name,amount_fen,note,merchant,occurred_time FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL AND kind IN ('income','expense') ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC")?;
         let mut cursor = active.query([])?;
         while !keys.is_empty() {
             let Some(r) = cursor.next()? else { break };
@@ -331,6 +331,8 @@ fn read_peer(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Entry)> {
     Ok((
         r.get(0)?,
         Entry {
+            merchant: r.get("merchant")?,
+            occurred_time: r.get("occurred_time")?,
             income: r.get(1)?,
             day: r.get(2)?,
             category: r.get(3)?,
@@ -441,6 +443,8 @@ mod tests {
                     external_id: line.to_string(),
                     manual_only,
                     state: Outcome::Ready(Entry {
+                        merchant: None,
+                        occurred_time: None,
                         income,
                         fen,
                         day: "2026-10-01".into(),
@@ -533,6 +537,8 @@ mod tests {
                 account: super::super::transfer::LOCAL.into(),
                 external_id: i.to_string(),
                 state: Outcome::Ready(Entry {
+                    merchant: None,
+                    occurred_time: None,
                     income: false,
                     day: "2026-10-01".into(),
                     category: if i == 2 {
@@ -571,6 +577,8 @@ mod tests {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();
         let entry = Entry {
+            merchant: None,
+            occurred_time: None,
             day: "2026-10-01".into(),
             category: "餐饮".into(),
             income: false,

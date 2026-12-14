@@ -109,6 +109,8 @@ mod tests {
             account: account.into(),
             external_id: "01".into(),
             state: Outcome::Ready(Entry {
+                merchant: None,
+                occurred_time: None,
                 day: "2026-01-01".into(),
                 income: false,
                 fen: 123,
