@@ -594,6 +594,99 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    #[cfg(windows)]
+    fn overlapping_statements_preserve_distinct_equal_payments() {
+        let path = super::super::tests::temp();
+        let first = "卡,001,2026-01-31,支出,12.30,餐饮,早餐,成功
+卡,,2026-01-31,支出,6.00,餐饮,豆浆,成功
+";
+        let second = format!(
+            "{first}卡,002,2026-01-31,支出,12.30,餐饮,午餐,成功
+卡,,2026-01-31,支出,6.00,餐饮,咖啡,成功
+卡,003,2026-02-01,支出,2.00,交通,公交,成功
+"
+        );
+        let preview = |w: &Worker, body: &str| {
+            let csv = format!(
+                "账本流水-v1
+账户标识,交易号,日期,收支,金额（元）,分类,备注,状态
+{body}"
+            );
+            let rows = ledger_v1(&read_csv(csv.as_bytes()).unwrap()).unwrap();
+            w.preview_file(
+                rows,
+                crate::import::statement_digest(csv.as_bytes()).unwrap(),
+            )
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap()
+        };
+        let w = Worker::start(path.clone()).unwrap();
+        let FilePreview::New(a) = preview(&w, first) else {
+            panic!()
+        };
+        w.post_batch(a.batch().unwrap())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let FilePreview::New(mut b) = preview(&w, &second) else {
+            panic!()
+        };
+        assert_eq!(
+            b.items.iter().map(|i| &i.status).collect::<Vec<_>>(),
+            [
+                &Status::Existing,
+                &Status::Possible,
+                &Status::Possible,
+                &Status::Possible,
+                &Status::New
+            ]
+        );
+        assert!(b.batch().is_err());
+        assert!(b.choose(0, true).is_err());
+        assert_eq!(b.items[1].counterpart.as_ref().unwrap().note, "豆浆");
+        b.choose(1, false).unwrap();
+        b.choose(2, true).unwrap();
+        b.choose(3, true).unwrap();
+        assert_eq!((b.totals().count, b.totals().expense), (3, 2030));
+        let batch = b.batch().unwrap();
+        w.post_batch(batch.clone())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        w.shutdown().unwrap();
+        let w = Worker::start(path.clone()).unwrap();
+        let FilePreview::Previous {
+            id,
+            details,
+            history,
+        } = preview(&w, &second)
+        else {
+            panic!()
+        };
+        assert_eq!(id, batch.id);
+        assert_eq!(details, batch.rows);
+        assert_eq!(history.len(), 2);
+        w.shutdown().unwrap();
+        let db = Ledger::open(&path).unwrap();
+        let all = db.search(&Default::default()).unwrap();
+        assert_eq!((all.count, all.expense), (5, 3860));
+        let notes =
+            db.0.prepare("SELECT note FROM entries ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+        assert_eq!(notes, ["早餐", "豆浆", "午餐", "咖啡", "公交"]);
+        drop(db);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn preview_reimport_and_select() {
         let path = super::super::tests::temp();
         let w = Worker::start(path.clone()).unwrap();
