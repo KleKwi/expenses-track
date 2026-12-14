@@ -281,10 +281,15 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
             if transfer && let super::Outcome::Ready(e) = &mut state {
                 e.category.clear();
             }
-            let manual_only = (refund || transfer) && matches!(state, super::Outcome::Ready(_));
+            let group_income = row
+                .fields
+                .get(1)
+                .is_some_and(|kind| kind.trim() == "群收款");
+            let manual_only =
+                (refund || transfer || group_income) && matches!(state, super::Outcome::Ready(_));
             super::Candidate {
                 manual_only,
-                event: manual_only.then_some(if transfer {
+                event: (manual_only && !group_income).then_some(if transfer {
                     crate::storage::ImportEvent::Transfer
                 } else {
                     crate::storage::ImportEvent::Refund(None)
@@ -322,6 +327,7 @@ fn classify(fields: &[String], id: &str, special: bool) -> super::Outcome {
     }
     let income = match (kind.trim(), direction.trim(), status.trim()) {
         ("商户消费" | "扫二维码付款", "支出", "支付成功") => false,
+        ("群收款", "收入", "已存入零钱") => true,
         ("二维码收款", "收入", "已收钱" | "已存入零钱") => true,
         _ if special => false,
         _ => return Review("微信交易类型、方向或状态需核对"),
@@ -441,6 +447,19 @@ mod tests {
         )
     }
 
+    #[test]
+    fn group_receipts_are_opt_in_income() {
+        use super::super::Outcome;
+        let c = decode(&directed("8.90", "群收款", "已存入零钱", "收入"))
+            .unwrap()
+            .remove(0);
+        assert!(c.manual_only && c.event.is_none());
+        assert!(matches!(c.state,Outcome::Ready(e) if e.income && e.fen==890));
+        let c = decode(&directed("8.90", "群收款", "未到账", "收入"))
+            .unwrap()
+            .remove(0);
+        assert!(!c.manual_only && matches!(c.state, Outcome::Review(_)));
+    }
     #[test]
     fn wallet_movements_need_owner_confirmation() {
         use super::super::Outcome;
