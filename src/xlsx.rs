@@ -473,6 +473,42 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
     #[test]
+    fn production_package_limits() {
+        fn fixture(parts: usize, expanded: u64) -> Vec<u8> {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for name in [
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "xl/workbook.xml",
+                "xl/_rels/workbook.xml.rels",
+                "xl/worksheets/sheet1.xml",
+            ] {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(b"x").unwrap();
+            }
+            for i in 5..parts {
+                zip.start_file(format!("parts/{i}.xml"), options).unwrap();
+                if i == 5 {
+                    io::copy(&mut io::repeat(b'a').take(expanded - 5), &mut zip).unwrap();
+                }
+            }
+            zip.finish().unwrap().into_inner()
+        }
+        let cap = 32 * 1024 * 1024;
+        let exact = fixture(512, cap);
+        assert_eq!(check_xlsx(exact.as_slice()).unwrap(), exact);
+        assert_eq!(
+            check_xlsx(fixture(513, 6).as_slice()).unwrap_err(),
+            "工作簿内部文件超过 512 个"
+        );
+        assert_eq!(
+            check_xlsx(fixture(6, cap + 1).as_slice()).unwrap_err(),
+            "工作簿展开后超过 32 MiB"
+        );
+    }
+    #[test]
     fn cumulative_limits() {
         let data = package("xl/worksheets/sheet1.xml");
         assert!(inspect(&data, 20, 5).is_ok());
