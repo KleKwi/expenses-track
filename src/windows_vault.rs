@@ -6,6 +6,18 @@ use windows_sys::Win32::{
 
 pub struct WindowsVault;
 const INVALID: &str = "凭据无效或与当前服务不匹配，请重新授权";
+#[cfg(test)]
+fn name() -> Vec<u16> {
+    // Library test binaries must never resolve the production credential name.
+    let id = std::env::var("EXPENSES_TEST_VAULT_ID")
+        .ok()
+        .and_then(|s| s.parse::<u128>().ok())
+        .unwrap_or_else(|| u128::from(std::process::id()));
+    format!("ExpensesTrack/Test/Vault/{id}\0")
+        .encode_utf16()
+        .collect()
+}
+#[cfg(not(test))]
 fn name() -> Vec<u16> {
     "ExpensesTrack/AI/v1\0".encode_utf16().collect()
 }
@@ -130,6 +142,87 @@ impl WindowsVault {
 mod tests {
     use super::*;
     use crate::ai::Protocol::*;
+    #[test]
+    #[ignore = "使用独立临时 Windows 凭据，跨进程验证后清理"]
+    fn isolated_vault_restart() {
+        use crate::authorization::Purpose::Draft;
+        use std::{
+            process::Command,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let Ok(stage) = std::env::var("EXPENSES_TEST_VAULT_STAGE") else {
+            let id = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+                .to_string();
+            let run = |stage: &str| {
+                Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "authorization::windows_vault::tests::isolated_vault_restart",
+                        "--ignored",
+                        "--nocapture",
+                    ])
+                    .env("EXPENSES_TEST_VAULT_STAGE", stage)
+                    .env("EXPENSES_TEST_VAULT_ID", &id)
+                    .status()
+                    .unwrap()
+                    .success()
+            };
+            assert!(run("save"));
+            let restored = run("restore");
+            let removed = run("remove");
+            assert!(removed && run("absent"));
+            assert!(restored);
+            return;
+        };
+        let id = std::env::var("EXPENSES_TEST_VAULT_ID")
+            .unwrap()
+            .parse::<u128>()
+            .unwrap();
+        assert!(id > u128::from(u32::MAX));
+        let mut vault = WindowsVault;
+        let mut session = Session::default();
+        let target = Target::new(OpenAi, "https://fixture.invalid", "fixture").unwrap();
+        match stage.as_str() {
+            "save" => {
+                let mut ptr = std::ptr::null_mut();
+                let key = name();
+                // SAFETY: key is NUL terminated and ptr is writable. Never replace an existing record.
+                if unsafe { CredReadW(key.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) } != 0 {
+                    let _existing = Record(ptr);
+                    panic!("测试凭据已存在");
+                }
+                assert_eq!(unsafe { GetLastError() }, ERROR_NOT_FOUND);
+                session
+                    .remember(target, "fixture-only".into(), &mut vault)
+                    .unwrap();
+            }
+            "restore" => {
+                assert_eq!(vault.saved_target().unwrap(), target);
+                vault.restore(&mut session, target.clone()).unwrap();
+                let permit = session.authorize(&target, Draft).unwrap();
+                assert!(session.redeem(permit, Draft).unwrap().1 == "fixture-only");
+                let other = Target::new(OpenAi, "https://other.invalid", "fixture").unwrap();
+                assert!(vault.restore(&mut session, other.clone()).is_err());
+                assert!(
+                    session.authorize(&target, Draft).is_none()
+                        && session.authorize(&other, Draft).is_none()
+                );
+            }
+            "remove" => {
+                session.forget(&mut vault).unwrap();
+                session.forget(&mut vault).unwrap();
+            }
+            "absent" => {
+                assert!(vault.saved_target().is_err());
+                assert!(vault.restore(&mut session, target.clone()).is_err());
+                assert!(session.authorize(&target, Draft).is_none());
+            }
+            _ => panic!("未知测试阶段"),
+        }
+    }
     #[test]
     fn saved_target_roundtrip_rejects_corrupt_records() {
         for p in [OpenAi, Claude] {
