@@ -1,7 +1,7 @@
 use super::{Desktop, theme, yuan as money};
 use expenses_track::{
     import::{self, Outcome},
-    storage::{Preview, Status},
+    storage::{FilePreview, Preview, Status},
 };
 use gpui::{prelude::*, *};
 use std::sync::{
@@ -72,9 +72,19 @@ fn signed_import_totals() {
     assert_eq!(money(0), "¥0.00");
     assert_eq!(money(101), "¥1.01");
 }
+#[cfg(test)]
 pub(super) fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
+    read_statement(path).map(|(rows, _)| rows)
+}
+pub(super) fn read_statement(
+    path: &std::path::Path,
+) -> Result<(Vec<import::Candidate>, [u8; 32]), String> {
     let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
     let bytes = import::read_limited(f)?;
+    let digest = import::statement_digest(&bytes)?;
+    Ok((decode_bytes(&bytes)?, digest))
+}
+fn decode_bytes(bytes: &[u8]) -> Result<Vec<import::Candidate>, String> {
     if bytes.starts_with(b"PK\x03\x04") {
         return import::decode_workbook(&bytes);
     }
@@ -157,6 +167,7 @@ impl Desktop {
     ) -> Div {
         if let Some(details) = &self.import_page.details {
             return panel
+                .child(self.import_page.message.clone())
                 .child(
                     div()
                         .flex()
@@ -312,11 +323,14 @@ impl Desktop {
                                 if canceled.load(Ordering::Acquire) {
                                     return Err("已取消".into());
                                 }
-                                let rows = decode(&path)?;
+                                let (rows, digest) = read_statement(&path)?;
                                 if canceled.load(Ordering::Acquire) {
                                     return Err("已取消".into());
                                 }
-                                worker.preview(rows)?.recv().map_err(|_| "预览线程已关闭")?
+                                worker
+                                    .preview_file(rows, digest)?
+                                    .recv()
+                                    .map_err(|_| "预览线程已关闭")?
                             })
                             .await,
                     )
@@ -330,7 +344,19 @@ impl Desktop {
                 }
                 if let Some(result) = result {
                     match result {
-                        Ok(p) => {
+                        Ok(FilePreview::Previous {
+                            id,
+                            details,
+                            history,
+                        }) => {
+                            s.import_page = ImportPage {
+                                message: format!("同一文件已导入，本次新增 0 笔 · 历史批次 {id}"),
+                                history: Some((0, history)),
+                                details: Some(details),
+                                ..Default::default()
+                            };
+                        }
+                        Ok(FilePreview::New(p)) => {
                             s.import_page = ImportPage {
                                 message: "核对下方交易。确认前不会写入账本。".into(),
                                 preview: Some(p),

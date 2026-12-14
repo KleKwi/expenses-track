@@ -1017,8 +1017,20 @@ mod native_ui {
         with_window(|worker, view, cx| {
             click(cx, "nav-3");
             assert!(cx.debug_bounds("pick-import").is_some());
-            let rows = import_page::decode(std::path::Path::new("ledger-v1.csv")).unwrap();
-            let p = worker.preview(rows).unwrap().recv().unwrap().unwrap();
+            use expenses_track::storage::FilePreview;
+            let preview = || {
+                let (rows, digest) =
+                    import_page::read_statement(std::path::Path::new("ledger-v1.csv")).unwrap();
+                worker
+                    .preview_file(rows, digest)
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap()
+            };
+            let FilePreview::New(p) = preview() else {
+                panic!()
+            };
             view.update(cx, |s, cx| {
                 s.import_page.preview = Some(p);
                 cx.notify()
@@ -1038,6 +1050,18 @@ mod native_ui {
             view.read_with(cx, |s, _| {
                 assert!(s.import_page.message.contains("已入账 1 笔"))
             });
+            let FilePreview::Previous {
+                id,
+                details,
+                history,
+            } = preview()
+            else {
+                panic!()
+            };
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].id, id);
+            assert_eq!(details.len(), 3);
+            assert_eq!(details.iter().filter(|p| p.action.is_ok()).count(), 1);
             click(cx, "history-open");
             click(cx, "batch-0");
             assert!(cx.debug_bounds("history-back").is_some());

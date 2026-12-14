@@ -53,7 +53,17 @@ impl Totals {
     }
 }
 #[derive(Debug)]
+pub enum FilePreview {
+    New(Preview),
+    Previous {
+        id: String,
+        details: Vec<Posting>,
+        history: Vec<super::History>,
+    },
+}
+#[derive(Debug)]
 pub struct Preview {
+    file_digest: Option<[u8; 32]>,
     pub items: Vec<Item>,
     id: String,
     revision: i64,
@@ -124,13 +134,31 @@ impl Preview {
         }
         Ok(Batch {
             id: self.id.clone(),
-            file_digest: None,
+            file_digest: self.file_digest,
             revision: self.revision,
             rows,
         })
     }
 }
 impl Worker {
+    pub fn preview_file(
+        &self,
+        rows: Vec<Candidate>,
+        digest: [u8; 32],
+    ) -> Result<Receiver<Result<FilePreview>>> {
+        self.with_ledger(move |db| {
+            if let Some(id) = super::batch::find_file(&db.0, &digest)? {
+                return Ok(FilePreview::Previous {
+                    details: db.batch_rows(&id)?,
+                    history: db.history(0).map_err(|e| e.to_string())?,
+                    id,
+                });
+            }
+            let mut p = db.preview(rows).map_err(|e| e.to_string())?;
+            p.file_digest = Some(digest);
+            Ok(FilePreview::New(p))
+        })
+    }
     pub fn preview(&self, rows: Vec<Candidate>) -> Result<Receiver<Result<Preview>>> {
         self.with_ledger(move |db| db.preview(rows).map_err(|e| e.to_string()))
     }
@@ -287,6 +315,7 @@ if special_ids.contains(&c.line)
             })
             .collect();
         Ok(Preview {
+            file_digest: None,
             items,
             id,
             revision,

@@ -16,7 +16,7 @@ impl Worker {
     }
 }
 impl Ledger {
-    fn history(&self, page: u32) -> rusqlite::Result<Vec<History>> {
+    pub(super) fn history(&self, page: u32) -> rusqlite::Result<Vec<History>> {
         let mut q=self.0.prepare("WITH page AS (SELECT id,created_at,rowid AS seq FROM import_batches ORDER BY created_at DESC,rowid DESC LIMIT 20 OFFSET ?1)
  SELECT p.id,p.created_at,r.kind,r.amount_fen,e.kind,e.amount_fen,r.entry_id IS NULL FROM page p JOIN import_rows r ON r.batch_id=p.id LEFT JOIN entries e ON e.id=r.entry_id AND e.deleted_at IS NULL ORDER BY p.created_at DESC,p.seq DESC,r.source_line")?;
         let mut rows = q.query([i64::from(page) * 20])?;

@@ -134,7 +134,7 @@ mod preview;
 #[path = "transfer.rs"]
 mod transfer;
 pub use batch::{Batch, ImportEvent, Posting, Receipt};
-pub use preview::{Item, Preview, Status, Totals};
+pub use preview::{FilePreview, Item, Preview, Status, Totals};
 pub use transfer::decode_export;
 pub struct Ledger(Connection);
 impl Ledger {

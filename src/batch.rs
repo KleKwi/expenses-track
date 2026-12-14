@@ -57,7 +57,7 @@ fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
     })?
     .collect()
 }
-fn find_file(db: &Connection, digest: &[u8; 32]) -> Result<Option<String>> {
+pub(super) fn find_file(db: &Connection, digest: &[u8; 32]) -> Result<Option<String>> {
     db.query_row(
         "SELECT id FROM import_batches WHERE file_digest=?1",
         [digest.as_slice()],
