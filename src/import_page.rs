@@ -4,6 +4,56 @@ use expenses_track::{
     storage::{Preview, Status},
 };
 use gpui::{prelude::*, *};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+#[derive(Default)]
+struct PreviewTask(Option<Arc<AtomicBool>>);
+impl PreviewTask {
+    fn start(&mut self) -> Arc<AtomicBool> {
+        self.cancel();
+        let token = Arc::new(AtomicBool::new(false));
+        self.0 = Some(token.clone());
+        token
+    }
+    fn cancel(&mut self) {
+        if let Some(token) = self.0.take() {
+            token.store(true, Ordering::Release);
+        }
+    }
+    fn finish(&mut self, token: &Arc<AtomicBool>) -> bool {
+        if !self
+            .0
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, token))
+        {
+            return false;
+        }
+        self.0 = None;
+        true
+    }
+}
+impl Drop for PreviewTask {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+#[core::prelude::v1::test]
+fn canceled_preview_cannot_replace_a_newer_selection() {
+    let mut task = PreviewTask::default();
+    let first = task.start();
+    task.cancel();
+    assert!(first.load(Ordering::Acquire));
+    let second = task.start();
+    assert!(!task.finish(&first));
+    assert!(task.finish(&second));
+    assert!(!task.finish(&second));
+    let third = task.start();
+    drop(task);
+    assert!(third.load(Ordering::Acquire));
+}
 #[derive(Default)]
 pub(super) struct ImportPage {
     pub message: String,
@@ -11,6 +61,7 @@ pub(super) struct ImportPage {
     pub(super) preview: Option<Preview>,
     confirm: bool,
     replacing: bool,
+    loading: PreviewTask,
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
     details: Option<Vec<expenses_track::storage::Posting>>,
 }
@@ -248,16 +299,23 @@ impl Desktop {
             multiple: false,
             prompt: None,
         });
-        self.busy = true;
+        let token = self.import_page.loading.start();
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = match paths.await {
                 Ok(Ok(Some(paths))) if paths.len() == 1 => {
                     let path = paths[0].clone();
+                    let canceled = token.clone();
                     Some(
                         cx.background_executor()
                             .spawn(async move {
+                                if canceled.load(Ordering::Acquire) {
+                                    return Err("已取消".into());
+                                }
                                 let rows = decode(&path)?;
+                                if canceled.load(Ordering::Acquire) {
+                                    return Err("已取消".into());
+                                }
                                 worker.preview(rows)?.recv().map_err(|_| "预览线程已关闭")?
                             })
                             .await,
@@ -267,7 +325,9 @@ impl Desktop {
                 _ => Some(Err("无法打开文件选择器".into())),
             };
             let _ = view.update(cx, |s, cx| {
-                s.busy = false;
+                if !s.import_page.loading.finish(&token) {
+                    return;
+                }
                 if let Some(result) = result {
                     match result {
                         Ok(p) => {
@@ -353,6 +413,22 @@ impl Desktop {
         }
         if let Some(e) = &self.import_page.export {
             return self.export_panel(panel, e, cx);
+        }
+        if self.import_page.loading.0.is_some() {
+            return panel
+                .child("正在生成预览，可切换页面。取消后将忽略后台结果，不会写入账本。")
+                .child(button("cancel-preview", "取消预览").on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.import_page.loading.cancel();
+                        s.import_page.message = if s.import_page.preview.is_some() {
+                            "已取消新预览，保留原文件的核对结果。"
+                        } else {
+                            "已取消预览，未写入账本。"
+                        }
+                        .into();
+                        cx.notify();
+                    },
+                )));
         }
         if self.import_page.replacing {
             return panel.child("要更换文件吗？新文件预览成功后，当前勾选和核对结果将丢失。已入账的流水不受影响。")
