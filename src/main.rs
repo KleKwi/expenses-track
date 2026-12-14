@@ -94,6 +94,7 @@ struct Desktop {
     overview: Option<expenses_track::storage::Matches>,
     filters: Filters,
     applied: Filter,
+    ledger_scroll: (Filter, ScrollHandle),
     pages: usize,
     worker: Option<std::sync::Arc<Worker>>,
     rows: Vec<Row>,
@@ -185,6 +186,9 @@ impl Desktop {
                         this.uncertain = false;
                         this.pages = result.pages();
                         this.applied.page = result.page;
+                        if this.ledger_scroll.0 != this.applied {
+                            this.ledger_scroll = (this.applied.clone(), ScrollHandle::new());
+                        }
                         this.rows = std::mem::take(&mut result.rows);
                         if saving {
                             this.draft = None;
@@ -760,6 +764,7 @@ impl Render for Desktop {
                             panel.child(
                                 div()
                                     .id(("real-entries", self.applied.page))
+                                            .track_scroll(&self.ledger_scroll.1)
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
@@ -959,6 +964,7 @@ mod native_ui {
                     rows: vec![],
                     filters: Filters::new(cx),
                     applied: Filter::default(),
+                    ledger_scroll: Default::default(),
                     pages: 1,
                     catalog: Default::default(),
                     busy: false,
@@ -1823,6 +1829,9 @@ mod native_ui {
                 assert_eq!(cx.debug_bounds("action-0").unwrap(), toolbar);
                 if dy < 0. {
                     let last = cx.debug_bounds("edit-29").unwrap();
+                    click(cx, "nav-0");
+                    click(cx, "nav-1");
+                    assert_eq!(cx.debug_bounds("edit-29"), Some(last));
                     assert!(
                         last.bottom() <= px(900.) && last.center().y > first.center().y,
                         "{last:?}"
@@ -2193,7 +2202,7 @@ fn main() {
                 cx.new(move |cx| {
                     let mut ui = Desktop {
                         worker,
-                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),pages:1,catalog:Default::default(),
+                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {

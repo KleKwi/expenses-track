@@ -456,7 +456,7 @@ impl Filter {
     }
 }
 const PAGE_SIZE: usize = 30;
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub month_offset: Option<i32>,
     pub start: Option<String>,
