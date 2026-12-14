@@ -333,6 +333,82 @@ mod tests {
         std::fs::remove_file(b).unwrap();
     }
     #[test]
+    fn mixed_formats_survive_reopen_and_export_exact_rows() {
+        use crate::import::StatementFormat::*;
+        let path = super::super::tests::temp();
+        let mut db = super::Ledger::open(&path).unwrap();
+        for (i, format) in [
+            Some(Wechat),
+            Some(Alipay),
+            Some(Ledger),
+            Some(ExportV1),
+            Some(ExportV2),
+            None,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            db.post_batch(&Batch {
+                id: format!("mixed-{i}"),
+                format,
+                file_digest: Some([i as u8; 32]),
+                revision: db.revision().unwrap(),
+                rows: (1..=31)
+                    .map(|n| Posting {
+                        event: None,
+                        line: n,
+                        account: "wechat:pay".into(),
+                        external_id: format!("id-{i}-{n}"),
+                        action: Ok(fixture(100 * (i as i64 + 1) + n, "2024-02-29")),
+                    })
+                    .collect(),
+            })
+            .unwrap();
+        }
+        drop(db);
+        let mut db = super::Ledger::open(&path).unwrap();
+        for (i, format) in [Wechat, Alipay, Ledger, ExportV1, ExportV2]
+            .into_iter()
+            .enumerate()
+        {
+            let f = Filter {
+                statement_format: Some(format),
+                imported: Some(true),
+                page: 1,
+                ..Default::default()
+            };
+            let m = db.search(&f).unwrap();
+            let expected: Vec<i64> = (1..=31).map(|n| 100 * (i as i64 + 1) + n).collect();
+            assert_eq!(
+                (m.count, m.rows.len(), m.expense),
+                (31, 1, expected.iter().copied().map(i128::from).sum())
+            );
+            let (csv, count) = db.encode_csv(f).unwrap();
+            assert_eq!(count, 31);
+            let mut actual: Vec<_> = decode_export(&csv)
+                .unwrap()
+                .into_iter()
+                .map(|row| match row.state {
+                    Outcome::Ready(e) => e.fen,
+                    _ => panic!(),
+                })
+                .collect();
+            actual.sort_unstable();
+            assert_eq!(actual, expected);
+        }
+        assert_eq!(
+            db.search(&Filter {
+                imported: Some(true),
+                ..Default::default()
+            })
+            .unwrap()
+            .count,
+            186
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn inclusive_unpaged_export_merges_platform_and_local_identities() {
         let a = super::super::tests::temp();
         let b = super::super::tests::temp();
