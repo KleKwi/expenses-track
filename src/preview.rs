@@ -124,6 +124,7 @@ impl Preview {
         }
         Ok(Batch {
             id: self.id.clone(),
+            file_digest: None,
             revision: self.revision,
             rows,
         })

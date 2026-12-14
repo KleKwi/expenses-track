@@ -59,6 +59,7 @@ mod tests {
         let rows = ledger_v1(&read_csv(&include_bytes!("../ledger-v1.csv")[..]).unwrap()).unwrap();
         let batch = super::super::Batch {
             id: "sample".into(),
+            file_digest: None,
             revision: 0,
             rows: rows
                 .into_iter()

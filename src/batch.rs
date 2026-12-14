@@ -16,6 +16,7 @@ pub struct Posting {
 }
 #[derive(Debug, Clone)]
 pub struct Batch {
+    pub file_digest: Option<[u8; 32]>,
     pub id: String,
     pub revision: i64,
     pub rows: Vec<Posting>,
@@ -56,6 +57,15 @@ fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
     })?
     .collect()
 }
+fn find_file(db: &Connection, digest: &[u8; 32]) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT id FROM import_batches WHERE file_digest=?1",
+        [digest.as_slice()],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
 impl Ledger {
     pub fn batch_rows(&self, id: &str) -> Result<Vec<Posting>> {
         read_rows(&self.0, id).map_err(|e| e.to_string())
@@ -74,20 +84,26 @@ impl Ledger {
             .map_err(|e| e.to_string())?;
         let previous = tx
             .query_row(
-                "SELECT base_revision FROM import_batches WHERE id=?1",
+                "SELECT base_revision,file_digest FROM import_batches WHERE id=?1",
                 [&b.id],
-                |r| r.get::<_, i64>(0),
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        if let Some(rev) = previous {
+        if let Some((rev, digest)) = previous {
             return if rev == b.revision
+                && digest.as_deref() == b.file_digest.as_ref().map(|d| d.as_slice())
                 && read_rows(&tx, &b.id).map_err(|e| e.to_string())? == b.rows
             {
                 Ok(Receipt::Replayed)
             } else {
                 Err("批次编号已用于其他内容".into())
             };
+        }
+        if let Some(digest) = &b.file_digest
+            && let Some(id) = find_file(&tx, digest)?
+        {
+            return Err(format!("文件已导入，请查看历史批次 {id}"));
         }
         if tx
             .execute(
@@ -106,8 +122,8 @@ impl Ledger {
 }
 fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
     db.execute(
-        "INSERT INTO import_batches(id,template,base_revision) VALUES(?1,'ledger-v1',?2)",
-        params![b.id, b.revision],
+        "INSERT INTO import_batches(id,template,base_revision,file_digest) VALUES(?1,'ledger-v1',?2,?3)",
+        params![b.id, b.revision,b.file_digest.as_ref().map(|d|d.as_slice())],
     )?;
     let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin,original_id) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=CASE WHEN ?1='income' THEN 'income' ELSE 'expense' END AND name=?4 AND active=1),?5,'import',?7) RETURNING id")?;
     let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12)")?;
@@ -195,6 +211,7 @@ mod tests {
         };
         let mut b = Batch {
             id: "events".into(),
+            file_digest: None,
             revision: 0,
             rows: vec![
                 make(
@@ -226,6 +243,7 @@ mod tests {
         let mut db = Ledger::open(&path).unwrap();
         let batch = Batch {
             id: "restart-test".into(),
+            file_digest: Some([7; 32]),
             revision: 0,
             rows: (1..=3)
                 .map(|line| Posting {
@@ -269,6 +287,18 @@ mod tests {
         worker.shutdown().unwrap();
         let mut db = Ledger::open(&path).unwrap();
         assert_eq!(db.batch_rows(&batch.id).unwrap(), batch.rows);
+        assert_eq!(find_file(&db.0, &[7; 32]).unwrap(), Some(batch.id.clone()));
+        let mut changed = batch.clone();
+        changed.file_digest = Some([8; 32]);
+        assert!(db.post_batch(&changed).unwrap_err().contains("批次编号"));
+        let mut repeated = batch.clone();
+        repeated.id = "another".into();
+        repeated.revision = 1;
+        assert!(
+            db.post_batch(&repeated)
+                .unwrap_err()
+                .contains("restart-test")
+        );
         assert_eq!(db.post_batch(&batch).unwrap(), Receipt::Replayed);
         assert_eq!(db.revision().unwrap(), 1);
         assert_eq!(db.recent().unwrap().len(), 3);
@@ -295,6 +325,7 @@ mod tests {
         };
         let mut b = Batch {
             id: "first".into(),
+            file_digest: None,
             revision: 0,
             rows: vec![p.clone(), Posting { line: 4, ..p }],
         };

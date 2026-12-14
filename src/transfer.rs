@@ -328,6 +328,7 @@ mod tests {
         source
             .post_batch(&Batch {
                 id: "batch".into(),
+                file_digest: None,
                 revision: source.revision().unwrap(),
                 rows: vec![Posting {
                     event: None,
