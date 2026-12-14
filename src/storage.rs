@@ -351,6 +351,34 @@ impl Worker {
             db.search(&filter).map_err(|_| Failure::Refresh)
         })
     }
+    pub fn snapshot(&self, path: std::path::PathBuf) -> Result<Receiver<Result<Snapshot>>> {
+        self.with_ledger(move |db| db.snapshot(&path))
+    }
+    pub fn inspect_restore(
+        &self,
+        path: std::path::PathBuf,
+    ) -> Result<Receiver<Result<(Snapshot, i64)>>> {
+        self.with_ledger(move |db| {
+            Ok((
+                Snapshot::inspect(&path)?,
+                db.revision().map_err(|e| e.to_string())?,
+            ))
+        })
+    }
+    pub fn restore(
+        &self,
+        path: std::path::PathBuf,
+        confirmed: Snapshot,
+        revision: i64,
+        safety: std::path::PathBuf,
+    ) -> Result<Receiver<Result<()>>> {
+        self.with_ledger(move |db| {
+            if db.revision().map_err(|e| e.to_string())? != revision {
+                return Err("当前账本已变化，请重新核对备份".into());
+            }
+            db.restore(&path, &confirmed, &safety)
+        })
+    }
     pub fn post_batch(&self, batch: Batch) -> Result<Receiver<Result<Receipt>>> {
         self.with_ledger(move |db| db.post_batch(&batch))
     }
@@ -709,10 +737,71 @@ mod tests {
         }
     }
     #[test]
-    fn worker_batch_receipt_after_lost_reply() {
+    fn worker_restore_rejects_stale_confirmation_and_retains_import_identity() {
         let path = temp();
+        let backup = temp();
+        let safety = temp();
         let worker = Worker::start(path.clone()).unwrap();
-        let b = Batch {
+        let b = sample_batch();
+        let post = |batch| worker.post_batch(batch).unwrap().recv().unwrap();
+        assert_eq!(post(b.clone()).unwrap(), Receipt::Committed);
+        worker
+            .snapshot(backup.clone())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let inspect = || {
+            worker
+                .inspect_restore(backup.clone())
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap()
+        };
+        let restore = |(info, revision)| {
+            worker
+                .restore(backup.clone(), info, revision, safety.clone())
+                .unwrap()
+                .recv()
+                .unwrap()
+        };
+        let first = inspect();
+        let mut other = b.clone();
+        other.id = "later".into();
+        other.revision = 1;
+        other.rows[0].external_id = "2".into();
+        assert_eq!(post(other).unwrap(), Receipt::Committed);
+        assert!(restore(first).is_err());
+        assert!(!safety.exists());
+        restore(inspect()).unwrap();
+        assert_eq!(Snapshot::inspect(&safety).unwrap().count, 2);
+        assert_eq!(
+            worker
+                .batch_rows(b.id.clone())
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap(),
+            b.rows
+        );
+        assert_eq!(post(b.clone()).unwrap(), Receipt::Replayed);
+        let mut again = b;
+        again.id = "new".into();
+        again.revision = 3;
+        assert!(post(again).unwrap_err().contains("UNIQUE"));
+        assert_eq!(
+            worker.request(None).unwrap().recv().unwrap().unwrap().count,
+            1
+        );
+        assert_eq!(inspect().1, 3);
+        worker.shutdown().unwrap();
+        for p in [path.with_extension("lock"), path, backup, safety] {
+            std::fs::remove_file(p).unwrap()
+        }
+    }
+    fn sample_batch() -> Batch {
+        Batch {
             id: "lost".into(),
             revision: 0,
             rows: vec![Posting {
@@ -727,7 +816,13 @@ mod tests {
                     note: String::new(),
                 }),
             }],
-        };
+        }
+    }
+    #[test]
+    fn worker_batch_receipt_after_lost_reply() {
+        let path = temp();
+        let worker = Worker::start(path.clone()).unwrap();
+        let b = sample_batch();
         drop(worker.post_batch(b.clone()).unwrap());
         let history = worker.batch_rows(b.id.clone()).unwrap();
         let retry = worker.post_batch(b.clone()).unwrap();
