@@ -1722,6 +1722,63 @@ mod native_ui {
         cx.run_until_parked();
     }
     #[test]
+    fn ledger_exact_kind_popup_and_reset() {
+        use expenses_track::storage::{Entry, Special};
+        with_window(|worker, view, cx| {
+            for (id, event) in [
+                ("purchase", None),
+                ("refund", Some(Special::Refund(Some("purchase".into())))),
+                ("transfer", Some(Special::Transfer)),
+                ("salary", None),
+            ] {
+                let income = id == "salary";
+                let e = Entry {
+                    day: "2026-01-02".into(),
+                    merchant: None,
+                    occurred_time: None,
+                    note: String::new(),
+                    income,
+                    category: if income { "工资" } else { "餐饮" }.into(),
+                    fen: if id == "purchase" { 100 } else { 30 },
+                };
+                let change = match event {
+                    Some(kind) => Change::CreateSpecial(id.into(), e, kind),
+                    None => Change::Create(id.into(), e),
+                };
+                worker
+                    .request(Some(change))
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap();
+            }
+            click(cx, "nav-1");
+            for (index, expected) in [
+                (3, vec!["purchase"]),
+                (4, vec!["refund"]),
+                (5, vec!["transfer"]),
+                (1, vec!["purchase", "refund"]),
+                (2, vec!["salary"]),
+            ] {
+                click(cx, "select-2");
+                popup_click(cx, "select-2", 50., 23. + 32. * index as f32);
+                click(cx, "action-0");
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.filters.kind, index);
+                    let mut ids: Vec<_> = s.rows.iter().map(|r| r.id.as_str()).collect();
+                    ids.sort();
+                    assert_eq!(ids, expected);
+                });
+            }
+            click(cx, "action-1");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.rows.len(), 4);
+                assert_eq!(s.filters.kind, 0);
+                assert!(s.applied.exact_kind.is_none());
+            });
+        });
+    }
+    #[test]
     fn ledger_filters_and_last_page_delete() {
         with_window(|worker, view, cx| {
             for i in 0..31 {
