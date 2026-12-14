@@ -7,6 +7,20 @@ use std::{fs::File, io::Write, path::PathBuf};
 
 // Native template account values are trimmed, so this namespace cannot collide with them.
 pub(super) const LOCAL: &str = " expenses-track/local-v1";
+use super::ImportEvent;
+const V2: [&str; 11] = [
+    "expenses-track-v2",
+    "账户标识",
+    "交易号",
+    "日期",
+    "收支",
+    "金额（元）",
+    "分类",
+    "备注",
+    "原单来源",
+    "原单账户标识",
+    "原单交易号",
+];
 const HEADER: [&str; 8] = [
     "expenses-track-v1",
     "账户标识",
@@ -66,11 +80,20 @@ impl Ledger {
         if !valid_day(start) || !valid_day(end) || start > end {
             return Err("导出日期范围无效".into());
         }
+        let v2 = tx
+            .prepare(&format!(
+                "SELECT 1 {FILTER_BASE} AND kind IN ('refund','transfer') LIMIT 1"
+            ))
+            .map_err(sql_error)?
+            .exists(params![start, end, f.income, f.category, f.keyword])
+            .map_err(sql_error)?;
         let mut q = tx
             .prepare(&format!(
                 "SELECT e.id,occurred_day,kind,amount_fen,coalesce(name,''),note,
              (SELECT account FROM import_rows WHERE entry_id=e.id),
-             (SELECT external_id FROM import_rows WHERE entry_id=e.id)
+             (SELECT external_id FROM import_rows WHERE entry_id=e.id),e.original_id,
+(SELECT account FROM import_rows WHERE entry_id=e.original_id),
+(SELECT external_id FROM import_rows WHERE entry_id=e.original_id)
              {FILTER_BASE} ORDER BY occurred_day DESC,e.id DESC"
             ))
             .map_err(sql_error)?;
@@ -86,6 +109,16 @@ impl Ledger {
                         ("source", account, external)
                     };
                 let fen: i64 = r.get(3)?;
+                let parent = r.get::<_, Option<String>>(8)?;
+                let pa = r.get::<_, Option<String>>(9)?.unwrap_or_default();
+                let pi = r.get::<_, Option<String>>(10)?.unwrap_or_default();
+                let (ps, pa, pi) = match parent {
+                    None => ("", String::new(), String::new()),
+                    Some(id) if pa.is_empty() || pi.is_empty() || pa == LOCAL => {
+                        ("local", String::new(), id)
+                    }
+                    Some(_) => ("source", pa, pi),
+                };
                 Ok([
                     source.to_owned(),
                     text(&account),
@@ -94,12 +127,17 @@ impl Ledger {
                     match r.get::<_, String>(2)?.as_str() {
                         "income" => "收入",
                         "expense" => "支出",
-                        _ => "不支持的事件",
+                        "refund" => "退款",
+                        "transfer" => "内部转账",
+                        _ => return Err(rusqlite::Error::InvalidQuery),
                     }
                     .to_owned(),
                     format!("{}.{:02}", fen / 100, fen % 100),
                     text(&r.get::<_, String>(4)?),
                     text(&r.get::<_, String>(5)?),
+                    ps.to_owned(),
+                    text(&pa),
+                    text(&pi),
                 ])
             })
             .map_err(sql_error)?;
@@ -107,17 +145,17 @@ impl Ledger {
             .terminator(csv::Terminator::CRLF)
             .from_writer(vec![0xef, 0xbb, 0xbf]);
         let mut count = 0;
-        csv.write_record(HEADER).map_err(|_| "导出表头失败")?;
+        csv.write_record(if v2 { &V2[..] } else { &HEADER[..] })
+            .map_err(|_| "导出表头失败")?;
         for row in rows {
             let row = row.map_err(sql_error)?;
-            if row[4] == "不支持的事件" {
-                return Err("当前导出格式无法保留退款或内部转账，请缩小导出范围".into());
-            }
+
             count += 1;
             if count >= MAX_ROWS || csv.get_ref().len() > MAX_BYTES {
                 return Err("导出超过回导上限，请缩小范围".into());
             }
-            csv.write_record(row).map_err(|_| "导出记录失败")?;
+            csv.write_record(&row[..if v2 { 11 } else { 8 }])
+                .map_err(|_| "导出记录失败")?;
         }
         let bytes = csv.into_inner().map_err(|_| "导出编码失败")?;
         // Check byte/field limits including the BOM and text escapes before touching disk.
@@ -128,12 +166,32 @@ impl Ledger {
 
 pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
     let mut rows = read_csv(bytes)?.into_iter();
-    if rows.next().is_none_or(|r| r.fields != HEADER) {
+    let header = rows.next().ok_or("缺少表头")?.fields;
+    let v2 = header == V2;
+    if !v2 && header != HEADER {
         return Err("导出文件版本或表头错误".into());
     }
     rows.map(|row| {
-        let [source, account, id, day, kind, amount, category, note] = row.fields.as_slice() else {
+        if row.fields.len() != if v2 { 11 } else { 8 } {
             return Err("导出文件列数错误".into());
+        }
+        let (base, tail) = row.fields.split_at(8);
+        let [source, account, id, day, kind, amount, category, note] = base else {
+            unreachable!()
+        };
+        let parent = if let [s, a, i] = tail {
+            let a = untext(a)?;
+            let i = untext(i)?;
+            match s.as_str() {
+                "" if a.is_empty() && i.is_empty() => None,
+                "local" if a.is_empty() && !i.trim().is_empty() => Some((LOCAL.to_owned(), i)),
+                "source" if !a.trim().is_empty() && a != LOCAL && !i.trim().is_empty() => {
+                    Some((a, i))
+                }
+                _ => return Err("原单标识无效".into()),
+            }
+        } else {
+            None
         };
         let account = untext(account)?;
         let external_id = untext(id)?;
@@ -145,13 +203,26 @@ pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
         if external_id.trim().is_empty() || !valid_day(day) {
             return Err("导出记录编号或日期无效".into());
         }
-        let income = match kind.as_str() {
-            "收入" => true,
-            "支出" => false,
-            _ => return Err("导出记录收支无效".into()),
+        let category = untext(category)?;
+        if parent
+            .as_ref()
+            .is_some_and(|(a, i)| a == &account && i == &external_id)
+        {
+            return Err("退款不能关联自身".into());
+        }
+        let (income, event) = match kind.as_str() {
+            "收入" if parent.is_none() => (true, None),
+            "支出" if parent.is_none() => (false, None),
+            "退款" if v2 && !category.trim().is_empty() => {
+                (false, Some(ImportEvent::Refund(parent)))
+            }
+            "内部转账" if v2 && parent.is_none() && category.is_empty() => {
+                (false, Some(ImportEvent::Transfer))
+            }
+            _ => return Err("导出记录类型或关联无效".into()),
         };
         Ok(Candidate {
-            event: None,
+            event,
             line: row.line,
             account,
             external_id,
@@ -159,7 +230,7 @@ pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
                 day: day.clone(),
                 income,
                 fen: Money::parse_yuan(amount)?.fen(),
-                category: untext(category)?,
+                category,
                 note: untext(note)?,
             }),
         })
@@ -182,6 +253,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn event_csv_cross_ledger() {
+        use super::super::Special;
+        let a = super::super::tests::temp();
+        let b = super::super::tests::temp();
+        let mut src = Ledger::open(&a).unwrap();
+        let mut dst = Ledger::open(&b).unwrap();
+        let mut e = fixture(100, "2026-01-01");
+        e.income = false;
+        e.category = "餐饮".into();
+        src.save("p", &e).unwrap();
+        e.fen = 30;
+        src.save_event("r", &e, Some(&Special::Refund(Some("p".into()))))
+            .unwrap();
+        src.save_event("t", &e, Some(&Special::Transfer)).unwrap();
+        src.save_event("u", &e, Some(&Special::Refund(None)))
+            .unwrap();
+        e.income = true;
+        e.category = "工资".into();
+        src.save("i", &e).unwrap();
+        let (data, n) = src.encode_csv(Filter::default()).unwrap();
+        assert_eq!(n, 5);
+        let s = String::from_utf8(data.clone()).unwrap();
+        assert!(s.contains("expenses-track-v2"));
+        assert!(
+            decode_export(
+                s.replace("local,', 'p", "broken")
+                    .replace("local,','p", "broken,','p")
+                    .as_bytes()
+            )
+            .is_err()
+        );
+        let p = dst.preview(decode_export(&data).unwrap()).unwrap();
+        assert_eq!(
+            (p.totals().count, p.totals().expense, p.totals().income),
+            (5, 40, 30)
+        );
+        dst.post_batch(&p.batch().unwrap()).unwrap();
+        drop(dst);
+        let mut dst = Ledger::open(&b).unwrap();
+        assert_eq!(dst.encode_csv(Filter::default()).unwrap().0, data);
+        assert!(
+            dst.preview(decode_export(&data).unwrap())
+                .unwrap()
+                .items
+                .iter()
+                .all(|i| i.status == Status::Existing)
+        );
+        drop(src);
+        drop(dst);
+        std::fs::remove_file(a).unwrap();
+        std::fs::remove_file(b).unwrap();
+    }
     #[test]
     fn inclusive_unpaged_export_merges_platform_and_local_identities() {
         let a = super::super::tests::temp();

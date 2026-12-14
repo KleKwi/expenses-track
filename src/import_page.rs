@@ -24,7 +24,7 @@ pub(super) fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, S
         return import::decode_workbook(&bytes);
     }
     let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    if raw.starts_with(b"expenses-track-v1,") {
+    if raw.starts_with(b"expenses-track-v1,") || raw.starts_with(b"expenses-track-v2,") {
         return expenses_track::storage::decode_export(&bytes);
     }
     if raw.starts_with("账本流水-v1".as_bytes()) || raw.starts_with("\"账本流水-v1".as_bytes())
