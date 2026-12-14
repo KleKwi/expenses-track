@@ -189,7 +189,10 @@ impl Ledger {
     fn search(&self, f: &Filter) -> rusqlite::Result<Matches> {
         let tx = self.0.unchecked_transaction()?;
         let mut monthly;
-        let mut result = Matches::default();
+        let mut result = Matches {
+            revision: self.revision()?,
+            ..Default::default()
+        };
         let f = if let Some(offset) = f.month_offset {
             let (start,end):(String,String)=tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?)))?;
             result.range = Some((start.clone(), end.clone()));
@@ -221,8 +224,12 @@ AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
                     result.income += fen
                 } else {
                     result.expense += fen;
+                    if result.range.is_some() || f.income == Some(false) {
+                        let name: String = row.get(2)?;
+                        *result.category_counts.entry(name.clone()).or_default() += 1;
+                        *result.categories.entry(name).or_default() += fen;
+                    }
                     if result.range.is_some() {
-                        *result.categories.entry(row.get(2)?).or_default() += fen;
                         *result.daily.entry(row.get(3)?).or_default() += fen;
                     }
                 }
@@ -266,6 +273,8 @@ pub struct Filter {
 }
 #[derive(Default, Debug)]
 pub struct Matches {
+    pub revision: i64,
+    pub category_counts: std::collections::BTreeMap<String, usize>,
     pub range: Option<(String, String)>,
     pub categories: std::collections::BTreeMap<String, i128>,
     pub daily: std::collections::BTreeMap<String, i128>,
@@ -514,6 +523,17 @@ mod tests {
             (m.count, m.expense, m.income, m.rows.len()),
             (32, 899, 29, 30)
         );
+        let snapshot = db
+            .search(&Filter {
+                start: Some(start.clone()),
+                end: Some(end.clone()),
+                income: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(snapshot.revision, db.revision().unwrap());
+        assert_eq!(snapshot.category_counts["餐饮"], 31);
+        assert_eq!(snapshot.categories["餐饮"], 899);
         assert_eq!(m.categories["餐饮"], 899);
         assert_eq!(m.daily[&start], 899);
         assert_eq!(m.rows[0].day, end);

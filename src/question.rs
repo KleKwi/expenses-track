@@ -91,6 +91,63 @@ pub fn parse(text: &str, today: &str) -> Result<(Metric, Filter)> {
         },
     ))
 }
+pub struct Breakdown<'a> {
+    pub category: &'a str,
+    pub fen: i128,
+    pub count: usize,
+    pub rank: usize,
+    pub tenths: Option<i128>,
+}
+/// Rank against the entire month's expenses, before narrowing to a selected category.
+pub fn breakdown<'a>(m: &'a crate::storage::Matches, selected: Option<&str>) -> Vec<Breakdown<'a>> {
+    let mut rows: Vec<_> = m.categories.iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(a.1));
+    let shares = m.expense > 0 && rows.iter().all(|(_, v)| **v >= 0);
+    let mut rank = 0;
+    let mut previous = None;
+    rows.into_iter()
+        .enumerate()
+        .filter_map(|(i, (category, &fen))| {
+            if previous != Some(fen) {
+                rank = i + 1;
+                previous = Some(fen)
+            }
+            if selected.is_some_and(|s| s != category) {
+                return None;
+            }
+            let tenths = if shares {
+                fen.checked_mul(1000)
+                    .and_then(|v| v.checked_add(m.expense / 2))
+                    .map(|v| v / m.expense)
+            } else {
+                None
+            };
+            Some(Breakdown {
+                category,
+                fen,
+                count: m.category_counts[category],
+                rank,
+                tenths,
+            })
+        })
+        .collect()
+}
+#[test]
+fn ties_and_selected_share() {
+    let mut m = crate::storage::Matches::default();
+    for (name, value) in [("a", 4), ("b", 4), ("c", 1)] {
+        m.categories.insert(name.into(), value);
+        m.category_counts.insert(name.into(), 1);
+        m.expense += value;
+    }
+    let rows = breakdown(&m, None);
+    assert_eq!(rows.iter().map(|r| r.rank).collect::<Vec<_>>(), [1, 1, 3]);
+    assert_eq!(breakdown(&m, Some("c"))[0].tenths, Some(111));
+    assert!(breakdown(&m, Some("d")).is_empty());
+    m.categories.insert("a".into(), -4);
+    m.expense = 1;
+    assert!(breakdown(&m, None).iter().all(|r| r.tenths.is_none()));
+}
 #[cfg(test)]
 mod tests {
     use super::*;
