@@ -713,6 +713,14 @@ mod tests {
                 rows.len()
             );
             assert!(counts[0] > 0);
+            let ready = rows.iter().filter_map(|row| match &row.state {
+                Outcome::Ready(e) => Some(e),
+                _ => None,
+            });
+            let merchants = ready.clone().filter(|e| e.merchant.is_some()).count();
+            let clocks = ready.filter(|e| e.occurred_time.is_some()).count();
+            println!("{key}: detail coverage merchants={merchants} clocks={clocks}");
+            assert_eq!(clocks, counts[0]);
             use expenses_track::import::{Decision, compare};
             let mut new = 0;
             for (row, decision) in rows.iter().zip(compare(&rows, &[], std::iter::empty())) {
