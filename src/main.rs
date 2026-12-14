@@ -2106,6 +2106,29 @@ mod native_ui {
         });
     }
     #[test]
+    fn close_request_preserves_editable_entry() {
+        with_window(|_, view, cx| {
+            let close = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx)))
+            };
+            click(cx, "new-entry");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("12");
+            assert!(!close(cx));
+            cx.run_until_parked();
+            click(cx, "review");
+            assert!(cx.debug_bounds("done").is_some());
+            assert!(!close(cx));
+            cx.run_until_parked();
+            click(cx, "discard");
+            assert!(close(cx));
+        });
+    }
+    #[test]
     fn entry_validation_create_edit_and_delete() {
         with_window(|worker, view, cx| {
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
@@ -2208,8 +2231,10 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            move |_, cx| {
-                cx.new(move |cx| {
+            move |window, cx| {
+                cx.new(move |cx: &mut Context<Desktop>| {
+                    let view=cx.weak_entity();
+                    window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
                         month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),ledger_scroll:Default::default(),pages:1,catalog:Default::default(),

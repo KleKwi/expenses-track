@@ -164,6 +164,18 @@ impl Desktop {
             }
         })
     }
+    pub(super) fn allow_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.busy {
+            return false;
+        }
+        // 结果未知时允许按提示重启核对，不能退回编辑或另发一笔。
+        if self.uncertain || self.draft.as_ref().is_none_or(|d| d.deleting) {
+            return true;
+        }
+        self.leave_review(window, cx);
+        self.draft.as_mut().unwrap().error = Some("尚未保存，点击「放弃草稿」退出，或继续编辑");
+        false
+    }
     fn leave_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.uncertain {
             return;
