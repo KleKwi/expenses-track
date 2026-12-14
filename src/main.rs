@@ -1913,6 +1913,25 @@ mod native_ui {
                 assert_eq!(s.rows.len(), 1);
                 assert_eq!(s.rows[0].id, "row-00");
             });
+            click(cx, "nav-3");
+            click(cx, "pick-import");
+            cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
+            cx.run_until_parked();
+            click(cx, "skip-1");
+            click(cx, "nav-1");
+            click(cx, "delete-0");
+            assert!(!cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx))));
+            cx.run_until_parked();
+            click(cx, "resume-preview");
+            view.read_with(cx, |s, _| {
+                assert!(s.draft.is_none());
+                assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 1)
+            });
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                31
+            );
+            click(cx, "nav-1");
             click(cx, "delete-0");
             click(cx, "done");
             view.read_with(cx, |s, _| {
