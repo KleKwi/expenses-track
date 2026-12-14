@@ -1470,6 +1470,52 @@ mod native_ui {
         });
     }
     #[test]
+    #[ignore = "真实万行 CSV 解码并行虚拟窗口交互"]
+    fn cancel_during_decode() {
+        with_window(|worker, view, cx| {
+            let mut csv =
+                String::from("账本流水-v1\n账户标识,交易号,日期,收支,金额（元）,分类,备注,状态\n");
+            for i in 0..10000 {
+                csv.push_str(&format!(
+                    "测试账户,{i:08},2026-01-02,支出,12.30,餐饮,早餐,成功\n"
+                ));
+            }
+            click(cx, "nav-3");
+            let token = view.update(cx, |s, cx| {
+                cx.notify();
+                s.import_page.start_test_preview()
+            });
+            cx.run_until_parked();
+            let (tx, rx) = std::sync::mpsc::sync_channel(0);
+            let parser = std::thread::spawn(move || {
+                tx.send(()).unwrap();
+                let (_, rows) = expenses_track::import::decode_statement(csv.as_bytes()).unwrap();
+                (rows.len(), token.load(std::sync::atomic::Ordering::Acquire))
+            });
+            rx.recv().unwrap();
+            click(cx, "nav-1");
+            click(cx, "keyword");
+            cx.simulate_input("早餐");
+            click(cx, "action-0");
+            view.read_with(cx, |s, _| assert_eq!(s.applied.keyword, "早餐"));
+            click(cx, "nav-3");
+            let target = cx.debug_bounds("cancel-preview").unwrap().center();
+            assert!(!parser.is_finished());
+            let start = std::time::Instant::now();
+            cx.simulate_click(target, Modifiers::default());
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("pick-import").is_some());
+            let elapsed = start.elapsed();
+            assert_eq!(parser.join().unwrap(), (10000, true));
+            println!("decode cancel={elapsed:?}");
+            assert!(elapsed <= std::time::Duration::from_secs(1));
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+        });
+    }
+    #[test]
     fn pending_import_allows_filter_input_and_ignores_late_picker() {
         with_window(|worker, view, cx| {
             click(cx, "nav-3");

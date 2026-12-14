@@ -35,6 +35,12 @@ impl PreviewTask {
         true
     }
 }
+#[cfg(all(test, debug_assertions))]
+impl ImportPage {
+    pub(super) fn start_test_preview(&mut self) -> Arc<AtomicBool> {
+        self.loading.start()
+    }
+}
 impl Drop for PreviewTask {
     fn drop(&mut self) {
         self.cancel();
