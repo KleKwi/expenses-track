@@ -42,8 +42,11 @@ fn upgrade_v1(db: &mut Connection, path: &Path) -> rusqlite::Result<()> {
     tx.execute_batch(IMPORT_SCHEMA)?;
     tx.commit()
 }
+#[path = "backup.rs"]
+mod backup;
 #[path = "batch.rs"]
 mod batch;
+pub use backup::Snapshot;
 #[path = "history.rs"]
 mod history;
 pub use history::History;
