@@ -102,7 +102,7 @@ impl Ledger {
              (SELECT external_id FROM import_rows WHERE entry_id=e.id),e.original_id,
 (SELECT account FROM import_rows WHERE entry_id=e.original_id),
 (SELECT external_id FROM import_rows WHERE entry_id=e.original_id)
-             {FILTER_BASE} ORDER BY occurred_day DESC,e.id DESC"
+             {FILTER_BASE} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC"
             ))
             .map_err(sql_error)?;
         let rows = q

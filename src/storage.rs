@@ -380,7 +380,7 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         result.page = f.page.min(result.pages() - 1);
         {
             let offset = result.page * PAGE_SIZE;
-            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id {base} ORDER BY occurred_day DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
+            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id {base} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
             result.rows = q
                 .query_map(args, |r| {
                     Ok(Row {
@@ -426,7 +426,7 @@ fn event_fields<'a>(
 const FILTER_BASE: &str =
     "FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
 AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (?3=1 AND kind='income') OR (?3=0 AND kind IN ('expense','refund')))
-AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0 AND (?6 IS NULL OR (e.origin='import')=?6)
+AND (?4 IS NULL OR name=?4) AND (instr(lower(note),lower(?5))>0 OR instr(lower(e.merchant),lower(?5))>0) AND (?6 IS NULL OR (e.origin='import')=?6)
 AND (?7 IS NULL OR EXISTS(SELECT 1 FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id AND ib.statement_format=?7))";
 const PAGE_SIZE: usize = 30;
 #[derive(Clone, Default)]
@@ -1021,6 +1021,62 @@ mod tests {
         assert_eq!(db.search(&f).unwrap().expense, 6000);
         drop(db);
         std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn merchant_search_and_intraday_order_keep_unknown_time_last() {
+        let path = temp();
+        let mut db = Ledger::open(&path).unwrap();
+        for n in 1..=5 {
+            db.save(
+                &format!("order-{n}"),
+                &Entry {
+                    day: "2026-01-01".into(),
+                    income: false,
+                    category: "餐饮".into(),
+                    fen: n,
+                    note: if n == 4 { "CAFE".into() } else { String::new() },
+                },
+            )
+            .unwrap();
+        }
+        let ids: Vec<_> = db.recent().unwrap().into_iter().map(|r| r.id).collect();
+        for (id, time) in ids.iter().zip([
+            None,
+            Some("00:00:00"),
+            Some("18:30:00"),
+            Some("18:30:00"),
+            Some("09:00:00"),
+        ]) {
+            db.0.execute("UPDATE entries SET occurred_time=?1, merchant=CASE WHEN amount_fen IN (2,4) THEN 'Cafe 门店' END WHERE id=?2",params![time,id]).unwrap();
+        }
+        assert_eq!(
+            db.recent()
+                .unwrap()
+                .iter()
+                .map(|r| &r.id)
+                .collect::<Vec<_>>(),
+            [2, 3, 4, 1, 0].map(|i| &ids[i])
+        );
+        for keyword in ["cafe", "门店"] {
+            let m = db
+                .search(&Filter {
+                    keyword: keyword.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!((m.count, m.expense), (2, 6));
+        }
+        db.0.execute("UPDATE entries SET merchant=NULL WHERE amount_fen=4", [])
+            .unwrap();
+        let m = db
+            .search(&Filter {
+                keyword: "cafe".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!((m.count, m.expense), (2, 6));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn upgrade_v6_keeps_unknown_details_and_validates_clock() {

@@ -226,7 +226,7 @@ impl Ledger {
                 }
             }
         }
-        let mut active=tx.prepare("SELECT e.id,kind='income',occurred_day,name,amount_fen,note FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL AND kind IN ('income','expense') ORDER BY occurred_day DESC,e.id DESC")?;
+        let mut active=tx.prepare("SELECT e.id,kind='income',occurred_day,name,amount_fen,note FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL AND kind IN ('income','expense') ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC")?;
         let mut cursor = active.query([])?;
         while !keys.is_empty() {
             let Some(r) = cursor.next()? else { break };
