@@ -210,6 +210,57 @@ mod tests {
     use super::*;
     use crate::storage::{Entry, tests::temp};
     #[test]
+    fn rejected_snapshot_preserves_live_entry_and_receipt_after_reopen() {
+        for future in [false, true] {
+            let (p, source, safety) = (temp(), temp(), temp());
+            let mut db = Ledger::open(&p).unwrap();
+            let confirmed = db.snapshot(&source).unwrap();
+            let entry = Entry {
+                income: false,
+                day: "2026-01-02".into(),
+                category: "餐饮".into(),
+                fen: 567,
+                note: "原账".into(),
+            };
+            db.save("original", &entry).unwrap();
+            if future {
+                Connection::open(&source)
+                    .unwrap()
+                    .execute_batch("PRAGMA user_version=999")
+                    .unwrap();
+            } else {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&source)
+                    .unwrap()
+                    .set_len(512)
+                    .unwrap();
+            }
+            let bytes = fs::read(&source).unwrap();
+            assert!(Snapshot::inspect(&source).is_err());
+            assert_eq!(
+                db.restore(&source, &confirmed, &safety).unwrap_err(),
+                "备份已变化或损坏，请重新核对"
+            );
+            assert!(!safety.exists());
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            drop(db);
+            let mut db = Ledger::open(&p).unwrap();
+            assert_eq!(db.revision().unwrap(), 1);
+            let rows = db.recent().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].fen, 567);
+            assert_eq!(rows[0].note, "原账");
+            db.save("original", &entry).unwrap();
+            assert_eq!(db.revision().unwrap(), 1);
+            assert_eq!(db.recent().unwrap().len(), 1);
+            drop(db);
+            for path in [p, source] {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+    #[test]
     fn restore_full_rolls_back_and_retries_after_reopen() {
         let large = temp();
         let source = temp();
