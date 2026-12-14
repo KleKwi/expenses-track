@@ -1,6 +1,9 @@
 //! Bounded container decoding. Template validation must precede posting.
+#[path = "duplicates.rs"]
+mod duplicates;
 #[path = "template.rs"]
 mod template;
+pub use duplicates::{Decision, Original, Peer, compare};
 #[path = "xlsx.rs"]
 mod xlsx;
 use std::io::Read;
