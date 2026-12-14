@@ -92,7 +92,8 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
             let refund = fields.is_some_and(|f| {
                 f[8].trim() == "退款成功"
                     && matches!(f[5].trim(), "收入" | "不计收支")
-                    && f[1].contains("退款")
+                    && (f[1].contains("退款")
+                        || (f[1].trim() == "交通出行" && f[5].trim() == "不计收支"))
             });
             let transfer = fields.is_some_and(|f| {
                 matches!(
@@ -248,6 +249,28 @@ mod tests {
             ("余额提现", "处理中", "不计收支"),
         ] {
             let c = parse(kind, status, direction);
+            assert!(c.event.is_none() && matches!(c.state, Outcome::Review(_)));
+        }
+    }
+    #[test]
+    fn transport_refund_is_never_an_automatic_charge() {
+        let data = sample()
+            .replace("餐饮美食", "交通出行")
+            .replace("交易成功", "退款成功");
+        let parse = |s: &str| decode(s.as_bytes()).unwrap().remove(0);
+        let refund = data.replace("支出", "不计收支");
+        let c = parse(&refund);
+        assert!(c.manual_only && c.event == Some(crate::storage::ImportEvent::Refund(None)));
+        assert!(
+            matches!(c.state,Outcome::Ready(e) if e.category=="交通" && !e.income && e.fen==120)
+        );
+        for s in [
+            data,
+            refund.replace("退款成功", "退款中"),
+            refund.replace("00012", ""),
+            refund.replace("不计收支", "收入"),
+        ] {
+            let c = parse(&s);
             assert!(c.event.is_none() && matches!(c.state, Outcome::Review(_)));
         }
     }
