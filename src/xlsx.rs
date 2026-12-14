@@ -254,20 +254,35 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
         .iter()
         .map(|row| {
             let id = row.fields.get(8).map_or("", |s| s.trim());
+            let refund = row.fields.len() == 11
+                && matches!(
+                    (
+                        row.fields[1].trim(),
+                        row.fields[4].trim(),
+                        row.fields[7].trim()
+                    ),
+                    (
+                        "退款" | "商户消费退款" | "商户消费-退款",
+                        "收入" | "不计收支" | "其他",
+                        "退款成功" | "已退款" | "已存入零钱"
+                    )
+                );
+            let state = classify(&row.fields, id, refund);
+            let manual_only = refund && matches!(state, super::Outcome::Ready(_));
             super::Candidate {
-                manual_only: false,
-                event: None,
+                manual_only,
+                event: manual_only.then_some(crate::storage::ImportEvent::Refund(None)),
                 line: row.line,
                 // The export identifies the user by mutable nickname only.
                 account: "wechat:pay".into(),
                 external_id: id.into(),
-                state: classify(&row.fields, id),
+                state,
             }
         })
         .collect())
 }
 
-fn classify(fields: &[String], id: &str) -> super::Outcome {
+fn classify(fields: &[String], id: &str, refund: bool) -> super::Outcome {
     use super::Outcome::*;
     let [
         time,
@@ -291,6 +306,7 @@ fn classify(fields: &[String], id: &str) -> super::Outcome {
     let income = match (kind.trim(), direction.trim(), status.trim()) {
         ("商户消费" | "扫二维码付款", "支出", "支付成功") => false,
         ("二维码收款", "收入", "已收钱" | "已存入零钱") => true,
+        _ if refund => false,
         _ => return Review("微信交易类型、方向或状态需核对"),
     };
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -371,6 +387,9 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
     fn wechat(amount: &str, kind: &str, status: &str) -> Vec<u8> {
+        directed(amount, kind, status, "支出")
+    }
+    fn directed(amount: &str, kind: &str, status: &str, direction: &str) -> Vec<u8> {
         fn row(line: usize, values: &[&str], amount: Option<&str>) -> String {
             let mut xml = format!(r#"<row r="{line}">"#);
             for (i, v) in values.iter().enumerate() {
@@ -390,7 +409,7 @@ mod tests {
             kind,
             "店铺",
             "早餐",
-            "支出",
+            direction,
             "",
             "零钱",
             status,
@@ -405,6 +424,36 @@ mod tests {
         )
     }
 
+    #[test]
+    fn separate_refund_requires_review_not_original_charge() {
+        use super::super::Outcome;
+        for (kind, status, direction) in [
+            ("商户消费退款", "退款成功", "收入"),
+            ("退款", "已存入零钱", "其他"),
+            ("商户消费-退款", "已退款", "不计收支"),
+        ] {
+            let c = decode(&directed("1.23", kind, status, direction))
+                .unwrap()
+                .remove(0);
+            assert!(c.manual_only);
+            assert_eq!(c.event, Some(crate::storage::ImportEvent::Refund(None)));
+            assert!(matches!(c.state,Outcome::Ready(e) if !e.income && e.fen==123));
+        }
+        for (kind, status, direction) in [
+            ("商户消费", "已退款", "支出"),
+            ("退款", "退款成功", "支出"),
+            ("退款", "处理中", "收入"),
+        ] {
+            let c = decode(&directed("1.23", kind, status, direction))
+                .unwrap()
+                .remove(0);
+            assert!(!c.manual_only && c.event.is_none() && matches!(c.state, Outcome::Review(_)));
+        }
+        let c = decode(&directed("1.234", "退款", "退款成功", "收入"))
+            .unwrap()
+            .remove(0);
+        assert!(c.event.is_none() && matches!(c.state, Outcome::Invalid(_)));
+    }
     #[test]
     fn original_wechat_numeric_amount_and_text_id() {
         let rows = decode(&wechat("12.30", "商户消费", "支付成功")).unwrap();
