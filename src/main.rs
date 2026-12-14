@@ -535,18 +535,23 @@ impl Desktop {
     }
 }
 impl Render for Desktop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = window.viewport_size().width < px(960.);
         let mut nav = div()
             .flex()
             .flex_col()
-            .w(px(theme::SIDEBAR))
+            .w(px(if compact { 128. } else { theme::SIDEBAR }))
             .h_full()
             .p_4()
             .gap_2()
             .bg(rgb(theme::SURFACE))
             .border_r_1()
             .border_color(rgb(theme::LINE))
-            .child(div().p_3().text_xl().child("账本 · Expenses"))
+            .child(div().p_3().text_xl().child(if compact {
+                "账本"
+            } else {
+                "账本 · Expenses"
+            }))
             .child(
                 div()
                     .id("new-entry")
@@ -608,7 +613,7 @@ impl Render for Desktop {
             .child(
                 div()
                     .flex_1()
-                    .p_8()
+                    .min_w_0().p(if compact {px(12.)}else{px(32.)})
                     .flex()
                     .flex_col()
                     .gap_6()
@@ -1522,6 +1527,17 @@ mod native_ui {
             }
             click(cx, "nav-1");
             view.read_with(cx, |s, _| assert_eq!((s.pages, s.rows.len()), (2, 30)));
+            for width in [772., 720., 1100.] {
+                cx.simulate_resize(gpui::size(px(width), px(900.)));
+                cx.run_until_parked();
+                for id in ["action-3", "delete-0"] {
+                    let b = cx.debug_bounds(id).unwrap();
+                    assert!(
+                        b.right() <= px(width) && b.bottom() <= px(900.),
+                        "{id} at {width}: {b:?}"
+                    );
+                }
+            }
             click(cx, "date-0");
             view.read_with(cx, |s, _| assert_eq!(s.filters.menu, Some(0)));
             click(cx, "date-0");
