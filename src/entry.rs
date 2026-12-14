@@ -83,6 +83,9 @@ pub(super) struct Draft {
 }
 #[cfg(all(test, debug_assertions))]
 impl Draft {
+    pub(super) fn exit_prompt(&self) -> bool {
+        self.error.is_some_and(|s| s.contains("放弃草稿"))
+    }
     pub(super) fn set_test_date(&mut self) {
         self.fields.date = Some((2026, 1, 2));
     }
@@ -466,6 +469,19 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key != "escape" || this.busy {
+                            return;
+                        }
+                        let Some(d) = this.draft.as_mut() else {
+                            return;
+                        };
+                        if d.fields.menu.take().is_none() {
+                            d.error = Some("尚未保存，点击「放弃草稿」退出，或继续编辑");
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
                     .child(direction)
                     .child("金额（元）")
                     .child(draft.amount.clone())

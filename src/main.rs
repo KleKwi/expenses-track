@@ -1612,6 +1612,38 @@ mod native_ui {
         });
     }
     #[test]
+    fn escape_keeps_unsaved_entry_editable() {
+        with_window(|worker, view, cx| {
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            click(cx, "new-entry");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("12");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.as_ref().unwrap().exit_prompt()));
+            assert!(
+                worker
+                    .request(None)
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap()
+                    .rows
+                    .is_empty()
+            );
+            cx.simulate_input(".99");
+            click(cx, "review");
+            click(cx, "done");
+            let rows = worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].fen, 1299);
+        });
+    }
+    #[test]
     fn entry_validation_create_edit_and_delete() {
         with_window(|worker, view, cx| {
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
