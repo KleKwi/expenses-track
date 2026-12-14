@@ -1328,6 +1328,42 @@ mod native_ui {
         });
     }
     #[test]
+    fn replacement_preserves_choices_until_success() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-3");
+            click(cx, "pick-import");
+            cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
+            cx.run_until_parked();
+            click(cx, "skip-1");
+            click(cx, "pick-import");
+            assert!(!cx.did_prompt_for_paths());
+            click(cx, "keep-preview");
+            for path in [None, Some("missing-replacement.csv"), Some("ledger-v1.csv")] {
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 1)
+                });
+                click(cx, "pick-import");
+                assert!(!cx.did_prompt_for_paths());
+                click(cx, "replace-preview");
+                assert!(cx.did_prompt_for_paths());
+                cx.simulate_path_prompt_response(|_| path.map(|p| vec![p.into()]));
+                cx.run_until_parked();
+                if path == Some("missing-replacement.csv") {
+                    view.read_with(cx, |s, _| {
+                        assert!(s.import_page.message.contains("仍显示原文件"))
+                    });
+                }
+                assert_eq!(
+                    worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                    0
+                );
+            }
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 2)
+            });
+        });
+    }
+    #[test]
     fn import_selection_cancel_and_commit() {
         with_window(|worker, view, cx| {
             click(cx, "nav-3");
