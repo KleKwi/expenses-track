@@ -10,6 +10,7 @@ pub(super) struct ImportPage {
     pub(super) export: Option<crate::export_page::Export>,
     pub(super) preview: Option<Preview>,
     confirm: bool,
+    replacing: bool,
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
     details: Option<Vec<expenses_track::storage::Posting>>,
 }
@@ -255,18 +256,22 @@ impl Desktop {
             let _ = view.update(cx, |s, cx| {
                 s.busy = false;
                 if let Some(result) = result {
-                    s.import_page = match result {
-                        Ok(p) => ImportPage {
-                            message: "核对下方交易。确认前不会写入账本。".into(),
-                            preview: Some(p),
-                            confirm: false,
-                            ..Default::default()
-                        },
-                        Err(message) => ImportPage {
-                            message,
-                            ..Default::default()
-                        },
-                    };
+                    match result {
+                        Ok(p) => {
+                            s.import_page = ImportPage {
+                                message: "核对下方交易。确认前不会写入账本。".into(),
+                                preview: Some(p),
+                                ..Default::default()
+                            }
+                        }
+                        Err(message) => {
+                            s.import_page.message = if s.import_page.preview.is_some() {
+                                format!("{message}。仍显示原文件的核对结果。")
+                            } else {
+                                message
+                            }
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -336,6 +341,20 @@ impl Desktop {
         if let Some(e) = &self.import_page.export {
             return self.export_panel(panel, e, cx);
         }
+        if self.import_page.replacing {
+            return panel.child("要更换文件吗？新文件预览成功后，当前勾选和核对结果将丢失。已入账的流水不受影响。")
+                .child(div().flex().gap_3()
+                    .child(button("keep-preview", "继续核对原文件").on_click(cx.listener(|s, _, _, cx| {
+                        s.import_page.replacing = false;
+                        cx.notify();
+                    })))
+                    .child(button("replace-preview", "确认更换文件").on_click(cx.listener(|s, _, _, cx| {
+                        if s.import_page.replacing {
+                            s.import_page.replacing = false;
+                            s.select_file(cx);
+                        }
+                    }))));
+        }
         let panel = panel.child(
             div()
                 .flex()
@@ -352,8 +371,17 @@ impl Desktop {
                         .on_click(cx.listener(|s, _, _, cx| s.history_page(0, cx))),
                 )
                 .child(
-                    button("pick-import", "选择 CSV / XLSX")
-                        .on_click(cx.listener(|s, _, _, cx| s.select_file(cx))),
+                    button("pick-import", "选择 CSV / XLSX").on_click(cx.listener(
+                        |s, _, _, cx| {
+                            if s.import_page.preview.is_some() {
+                                s.import_page.confirm = false;
+                                s.import_page.replacing = true;
+                                cx.notify();
+                            } else {
+                                s.select_file(cx);
+                            }
+                        },
+                    )),
                 ),
         );
         let Some(p) = &self.import_page.preview else {
