@@ -8,7 +8,7 @@ pub struct Snapshot {
     pub revision: i64,
     token: String,
 }
-fn schema(db: &Connection) -> rusqlite::Result<Vec<(String, String, String, String)>> {
+pub(super) fn schema(db: &Connection) -> rusqlite::Result<Vec<(String, String, String, String)>> {
     db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema ORDER BY type,name")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect()
@@ -17,10 +17,14 @@ fn validate(db: &Connection) -> rusqlite::Result<Snapshot> {
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(include_str!("../migrations/0001_init.sql"))?;
     expected.execute_batch(IMPORT_SCHEMA)?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == 3 {
+        expected.execute_batch(super::EVENT_SCHEMA)?;
+    }
     expected.execute_batch(META)?;
     let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
     if number("PRAGMA application_id")? != 1163415635
-        || number("PRAGMA user_version")? != 2
+        || !matches!(version, 2 | 3)
         || schema(db)? != schema(&expected)?
         || db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
         || db.prepare("PRAGMA foreign_key_check")?.exists([])?
@@ -66,7 +70,13 @@ fn replace(db: &mut Connection, stage: &Connection, revision: i64) -> rusqlite::
         tx.execute(&format!("DELETE FROM {name}"), [])?;
     }
     for name in tables {
-        let mut read = stage.prepare(&format!("SELECT * FROM {name}"))?;
+        // Exclude the generated direction column; insert parents before linked refunds.
+        let sql = if name == "entries" {
+            "SELECT id,kind,amount_fen,occurred_day,category_id,note,origin,version,created_at,updated_at,deleted_at,original_id FROM entries ORDER BY original_id IS NOT NULL".to_owned()
+        } else {
+            format!("SELECT * FROM {name}")
+        };
+        let mut read = stage.prepare(&sql)?;
         let columns = read.column_count();
         let placeholders = vec!["?"; columns].join(",");
         let mut insert = tx.prepare(&format!("INSERT INTO {name} VALUES({placeholders})"))?;
@@ -115,6 +125,21 @@ impl Ledger {
         }
         if validate(&stage).as_ref().ok() != Some(confirmed) {
             return Err("临时账本校验失败".into());
+        }
+        if stage
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?
+            == 2
+        {
+            stage
+                .execute_batch("PRAGMA foreign_keys=OFF")
+                .map_err(|e| e.to_string())?;
+            stage
+                .execute_batch(super::EVENT_SCHEMA)
+                .map_err(|e| format!("暂存备份升级失败：{e}"))?;
+            if validate(&stage).as_ref().ok() != Some(confirmed) {
+                return Err("升级后的备份校验失败".into());
+            }
         }
         replace(&mut self.0, &stage, original.revision)
             .map_err(|e| format!("恢复未能确认，请核对账本及安全副本：{e}"))
@@ -207,6 +232,43 @@ mod tests {
         }
     }
     #[test]
+    fn upgrade_old_ledger_and_restore_legacy_snapshot() {
+        let root = temp();
+        fs::create_dir(&root).unwrap();
+        let p = root.join("ledger.db");
+        let source = root.join("old.sqlite");
+        let old = Connection::open(&p).unwrap();
+        old.execute_batch(include_str!("../migrations/0001_init.sql"))
+            .unwrap();
+        old.execute_batch(IMPORT_SCHEMA).unwrap();
+        old.execute_batch("INSERT INTO categories VALUES('c','expense','餐饮','餐饮',1);INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note) VALUES('p','expense',500,'2026-10-01','c','');INSERT INTO operations(operation_id,result_id) VALUES('op','p');").unwrap();
+        let legacy = Ledger(old);
+        let info = legacy.snapshot(&source).unwrap();
+        drop(legacy);
+        let mut db = Ledger::open(&p).unwrap();
+        assert_eq!(
+            db.0.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert!(
+            fs::read_dir(&root)
+                .unwrap()
+                .flatten()
+                .any(|f| f.file_name().to_string_lossy().contains("pre-v3-"))
+        );
+        db.0.execute_batch("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,original_id) VALUES('a','refund',200,'2026-11-01','c','','p')").unwrap();
+        let safety = root.join("safety.db");
+        db.restore(&source, &info, &safety).unwrap();
+        assert_eq!(db.recent().unwrap().len(), 1);
+        assert_eq!(Snapshot::inspect(&source).unwrap(), info);
+        let newer = Snapshot::inspect(&safety).unwrap();
+        db.restore(&safety, &newer, &root.join("again.db")).unwrap();
+        assert_eq!(db.search(&Default::default()).unwrap().expense, 300);
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn wal_snapshot_is_independent_and_never_overwrites() {
         let p = temp();
         let out = temp();
@@ -228,7 +290,7 @@ mod tests {
         drop(db);
         for sql in [
             "PRAGMA user_version=99",
-            "PRAGMA user_version=2;DROP INDEX recent_entries",
+            "PRAGMA user_version=3;DROP INDEX recent_entries",
         ] {
             Connection::open(&out).unwrap().execute_batch(sql).unwrap();
             assert!(Snapshot::inspect(&out).is_err())
