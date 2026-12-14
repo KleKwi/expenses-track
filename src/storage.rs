@@ -16,6 +16,7 @@ pub const INCOME: &[&str] = &["工资", "其他", "未分类"];
 
 const IMPORT_SCHEMA: &str = include_str!("../migrations/0002_import.sql");
 const EVENT_SCHEMA: &str = include_str!("../migrations/0003_events.sql");
+const DETAILS_SCHEMA: &str = include_str!("../migrations/0007_details.sql");
 const FORMAT_SCHEMA: &str = include_str!("../migrations/0006_statement_format.sql");
 const DIGEST_SCHEMA: &str = include_str!("../migrations/0005_digest.sql");
 #[test]
@@ -123,6 +124,9 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version >= 5 {
         expected.execute_batch(DIGEST_SCHEMA)?;
     }
+    if version >= 6 {
+        expected.execute_batch(FORMAT_SCHEMA)?;
+    }
     if backup::schema(&tx)? != backup::schema(&expected)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -138,7 +142,10 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version < 5 {
         tx.execute_batch(DIGEST_SCHEMA)?;
     }
-    tx.execute_batch(FORMAT_SCHEMA)?;
+    if version < 6 {
+        tx.execute_batch(FORMAT_SCHEMA)?;
+    }
+    tx.execute_batch(DETAILS_SCHEMA)?;
     if tx.prepare("PRAGMA foreign_key_check")?.exists([])?
         || tx.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
     {
@@ -192,17 +199,18 @@ impl Ledger {
             tx.execute_batch(IMPORT_EVENTS)?;
             tx.execute_batch(DIGEST_SCHEMA)?;
             tx.execute_batch(FORMAT_SCHEMA)?;
+            tx.execute_batch(DETAILS_SCHEMA)?;
             tx.commit()?;
         }
         let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
         if number("PRAGMA application_id")? != 1163415635
-            || !matches!(number("PRAGMA user_version")?, 1..=6)
+            || !matches!(number("PRAGMA user_version")?, 1..=7)
             || number("SELECT revision FROM ledger_meta WHERE singleton=1 AND currency='CNY'")? < 0
         {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let version = number("PRAGMA user_version")?;
-        if version < 6 {
+        if version < 7 {
             upgrade(&mut db, path, version)?;
         }
         let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
@@ -1015,6 +1023,51 @@ mod tests {
         std::fs::remove_file(p).unwrap();
     }
     #[test]
+    fn upgrade_v6_keeps_unknown_details_and_validates_clock() {
+        let path = temp();
+        let db = Connection::open(&path).unwrap();
+        for sql in [
+            include_str!("../migrations/0001_init.sql"),
+            IMPORT_SCHEMA,
+            EVENT_SCHEMA,
+            IMPORT_EVENTS,
+            DIGEST_SCHEMA,
+            FORMAT_SCHEMA,
+        ] {
+            db.execute_batch(sql).unwrap();
+        }
+        db.execute_batch("INSERT INTO import_batches(id,template,base_revision) VALUES('b','ledger-v1',0);INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES('b',1,'a','x','跳过');").unwrap();
+        drop(db);
+        let db = Ledger::open(&path).unwrap();
+        assert!(
+            db.0.query_row(
+                "SELECT merchant IS NULL AND occurred_time IS NULL FROM import_rows",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+        for bad in ["24:00:00", "12:60:00", "09:00:60", "9:00:00", "00:00:00\0x"] {
+            assert!(
+                db.0.execute("UPDATE import_rows SET occurred_time=?1", [bad])
+                    .is_err()
+            );
+        }
+        assert!(
+            db.0.execute("UPDATE import_rows SET merchant='  '", [])
+                .is_err()
+        );
+        for valid in ["00:00:00", "23:59:59"] {
+            assert_eq!(
+                db.0.execute("UPDATE import_rows SET occurred_time=?1", [valid])
+                    .unwrap(),
+                1
+            );
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn upgrade_v3_preserves_receipts_and_event_identity() {
         let path = temp();
         let db = Connection::open(&path).unwrap();
@@ -1032,7 +1085,7 @@ mod tests {
         assert_eq!(
             db.0.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            6
+            7
         );
         assert!(
             db.0.execute(
@@ -1123,7 +1176,7 @@ mod tests {
                 .map(|e| e.path())
                 .find(|p| p.extension().unwrap() == "sqlite")
                 .unwrap();
-            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 6 })] {
+            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 7 })] {
                 let db =
                     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 assert_eq!(

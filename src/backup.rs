@@ -30,10 +30,13 @@ fn validate(db: &Connection) -> rusqlite::Result<Snapshot> {
     if version >= 6 {
         expected.execute_batch(super::FORMAT_SCHEMA)?;
     }
+    if version >= 7 {
+        expected.execute_batch(super::DETAILS_SCHEMA)?;
+    }
     expected.execute_batch(META)?;
     let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
     if number("PRAGMA application_id")? != 1163415635
-        || !matches!(version, 2..=6)
+        || !matches!(version, 2..=7)
         || schema(db)? != schema(&expected)?
         || db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
         || db.prepare("PRAGMA foreign_key_check")?.exists([])?
@@ -81,7 +84,7 @@ fn replace(db: &mut Connection, stage: &Connection, revision: i64) -> rusqlite::
     for name in tables {
         // Exclude the generated direction column; insert parents before linked refunds.
         let sql = if name == "entries" {
-            "SELECT id,kind,amount_fen,occurred_day,category_id,note,origin,version,created_at,updated_at,deleted_at,original_id FROM entries ORDER BY original_id IS NOT NULL".to_owned()
+            "SELECT id,kind,amount_fen,occurred_day,category_id,note,origin,version,created_at,updated_at,deleted_at,original_id,merchant,occurred_time FROM entries ORDER BY original_id IS NOT NULL".to_owned()
         } else {
             format!("SELECT * FROM {name}")
         };
@@ -138,7 +141,7 @@ impl Ledger {
         let v = stage
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
-        if v < 6 {
+        if v < 7 {
             stage
                 .execute_batch("PRAGMA foreign_keys=OFF")
                 .map_err(|e| e.to_string())?;
@@ -157,8 +160,13 @@ impl Ledger {
                     .execute_batch(super::DIGEST_SCHEMA)
                     .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             }
+            if v < 6 {
+                stage
+                    .execute_batch(super::FORMAT_SCHEMA)
+                    .map_err(|e| format!("暂存备份升级失败：{e}"))?;
+            }
             stage
-                .execute_batch(super::FORMAT_SCHEMA)
+                .execute_batch(super::DETAILS_SCHEMA)
                 .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             if validate(&stage).as_ref().ok() != Some(confirmed) {
                 return Err("升级后的备份校验失败".into());
@@ -380,6 +388,8 @@ mod tests {
             note: "午饭".into(),
         };
         db.save("a", &e).unwrap();
+        db.0.execute_batch("UPDATE entries SET merchant='面馆',occurred_time='12:30:59'")
+            .unwrap();
         let info = db.snapshot(&source).unwrap();
         db.save("b", &e).unwrap();
         assert!(db.restore(&source, &info, &source).is_err());
@@ -396,6 +406,14 @@ mod tests {
         assert_eq!(db.recent().unwrap().len(), 2);
         db.0.execute_batch("DROP TRIGGER fail_restore").unwrap();
         db.restore(&source, &info, &safe).unwrap();
+        assert!(
+            db.0.query_row(
+                "SELECT merchant='面馆' AND occurred_time='12:30:59' FROM entries",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
         assert_eq!(Snapshot::inspect(&safe).unwrap().count, 2);
         drop(db);
         let mut db = Ledger::open(&p).unwrap();
