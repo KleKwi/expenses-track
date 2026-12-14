@@ -759,6 +759,78 @@ mod native_ui {
     }
 
     fn with_window(test: impl FnOnce(&Worker, &Entity<Desktop>, &mut VisualTestContext)) {
+        with_fixture(|_| {}, test)
+    }
+    #[test]
+    #[ignore = "timing: run without concurrent tests"]
+    fn virtual_ui_p95_10k() {
+        use std::time::{Duration, Instant};
+        with_fixture(
+            |path| {
+                drop(expenses_track::storage::Ledger::open(path).unwrap());
+                let db = rusqlite::Connection::open(path).unwrap();
+                assert_eq!(db.execute("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+            INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note)
+            SELECT printf('sample-%d',n),'expense',100,date('now','localtime','start of month',CASE WHEN n%2=0 THEN '0 months' ELSE '-1 month' END),
+            (SELECT id FROM categories WHERE name='餐饮' AND direction='expense'),CASE WHEN n%4<2 THEN '午餐' ELSE '晚餐' END FROM seq",[]).unwrap(),10000);
+            },
+            |_, view, cx| {
+                for filter in [false, true] {
+                    if filter {
+                        click(cx, "nav-1");
+                    }
+                    let mut samples = Vec::new();
+                    for i in 0..32 {
+                        let word = if i % 2 == 0 { "午餐" } else { "晚餐" };
+                        if filter {
+                            cx.update(|w, cx| {
+                                view.update(cx, |s, cx| {
+                                    s.filters
+                                        .keyword
+                                        .update(cx, |t, cx| t.set_text(word.to_owned(), w, cx))
+                                })
+                            });
+                            cx.run_until_parked();
+                        }
+                        let start = Instant::now();
+                        click(
+                            cx,
+                            if filter {
+                                "action-0"
+                            } else if i % 2 == 0 {
+                                "month-0"
+                            } else {
+                                "month-1"
+                            },
+                        );
+                        let elapsed = start.elapsed();
+                        view.read_with(cx, |s, _| {
+                            assert!(!s.busy);
+                            if filter {
+                                assert_eq!(s.applied.keyword, word);
+                                assert_eq!(s.pages, 167);
+                                assert_eq!(s.rows.len(), 30);
+                                assert!(s.rows.iter().all(|r| r.note == word));
+                            } else {
+                                assert_eq!(s.month, i % 2 - 1);
+                                assert_eq!(s.overview.as_ref().unwrap().count, 5000);
+                            }
+                        });
+                        if i >= 2 {
+                            samples.push(elapsed);
+                        }
+                    }
+                    samples.sort();
+                    println!("virtual filter={filter} P95 {:?}", samples[28]);
+                    assert!(samples[28] <= Duration::from_millis(500));
+                }
+            },
+        );
+    }
+    fn with_fixture(
+        seed: impl FnOnce(&std::path::Path),
+        test: impl FnOnce(&Worker, &Entity<Desktop>, &mut VisualTestContext),
+    ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         // Parallel tests can observe the same Windows system clock tick.
         static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
@@ -772,6 +844,7 @@ mod native_ui {
                 .as_nanos()
         ));
         std::fs::create_dir(&dir).unwrap();
+        seed(&dir.join("test.sqlite3"));
         let worker = Arc::new(Worker::start(dir.join("test.sqlite3")).unwrap());
         {
             let mut app = TestAppContext::single();
