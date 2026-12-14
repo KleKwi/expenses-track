@@ -9,6 +9,8 @@ pub(super) struct ImportPage {
     pub message: String,
     pub(super) preview: Option<Preview>,
     confirm: bool,
+    history: Option<(u32, Vec<expenses_track::storage::History>)>,
+    details: Option<Vec<expenses_track::storage::Posting>>,
 }
 fn money(n: i128) -> String {
     format!("¥{}.{:02}", n / 100, n % 100)
@@ -36,6 +38,182 @@ fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 impl Desktop {
+    fn fetch_history<T: Send + 'static>(
+        &mut self,
+        query: impl FnOnce(
+            &expenses_track::storage::Worker,
+        ) -> Result<std::sync::mpsc::Receiver<Result<T, String>>, String>,
+        apply: impl FnOnce(&mut ImportPage, T) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(worker) = &self.worker else { return };
+        let Ok(rx) = query(worker) else {
+            self.import_page.message = "暂时无法查询，请重试".into();
+            cx.notify();
+            return;
+        };
+        self.busy = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { rx.recv() });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |s, cx| {
+                s.busy = false;
+                match result {
+                    Ok(Ok(value)) => {
+                        apply(&mut s.import_page, value);
+                        s.import_page.message =
+                            "导入历史 · 时间为 UTC，原始金额不随账单修改".into();
+                    }
+                    _ => s.import_page.message = "读取历史失败，请重试".into(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn history_page(&mut self, n: u32, cx: &mut Context<Self>) {
+        self.fetch_history(
+            |w| w.history(n),
+            move |p, rows| {
+                p.history = Some((n, rows));
+                p.details = None;
+            },
+            cx,
+        )
+    }
+    fn history_view(
+        &self,
+        panel: Div,
+        n: u32,
+        rows: &[expenses_track::storage::History],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if let Some(details) = &self.import_page.details {
+            return panel
+                .child(
+                    div()
+                        .flex()
+                        .child(button("history-back", "返回批次列表").on_click(cx.listener(
+                            |s, _, _, cx| {
+                                s.import_page.details = None;
+                                cx.notify()
+                            },
+                        ))),
+                )
+                .child(
+                    uniform_list(
+                        "batch-lines",
+                        details.len(),
+                        cx.processor(|s, range: std::ops::Range<usize>, _, _| -> Vec<Div> {
+                            let Some(lines) = &s.import_page.details else {
+                                return vec![];
+                            };
+                            range
+                                .filter_map(|i| lines.get(i))
+                                .map(|p| {
+                                    let text = match &p.action {
+                                        Ok(e) => format!(
+                                            "{} · {} {} · {} · {}",
+                                            e.day,
+                                            if e.income { "收入" } else { "支出" },
+                                            money(e.fen.into()),
+                                            e.category,
+                                            e.note
+                                        ),
+                                        Err(reason) => format!("跳过 · {reason}"),
+                                    };
+                                    div()
+                                        .h(px(48.))
+                                        .p_3()
+                                        .truncate()
+                                        .bg(rgb(theme::SURFACE))
+                                        .child(format!(
+                                            "第 {} 行 · {} · {}",
+                                            p.line, p.external_id, text
+                                        ))
+                                })
+                                .collect()
+                        }),
+                    )
+                    .flex_1(),
+                );
+        }
+        panel
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(button("history-close", "返回导入").on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.import_page.history = None;
+                            s.import_page.message = "账本流水-v1 · 仅在本机处理".into();
+                            cx.notify()
+                        },
+                    )))
+                    .when(n > 0, |d| {
+                        d.child(
+                            button("history-prev", "上一页").on_click(
+                                cx.listener(move |s, _, _, cx| s.history_page(n - 1, cx)),
+                            ),
+                        )
+                    })
+                    .child(format!("第 {} 页", n + 1))
+                    .when(rows.len() == 20, |d| {
+                        d.child(
+                            button("history-next", "下一页").on_click(
+                                cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)),
+                            ),
+                        )
+                    }),
+            )
+            .when(rows.is_empty(), |d| d.child("本页暂无导入记录"))
+            .child(
+                div()
+                    .id("history-scroll")
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .children(rows.iter().enumerate().map(|(i, h)| {
+                        let id = h.id.clone();
+                        let summary = |t: &expenses_track::storage::Totals| {
+                            format!(
+                                "{} 笔 · 收入 {} · 支出 {}",
+                                t.count,
+                                money(t.income),
+                                money(t.expense)
+                            )
+                        };
+                        div()
+                            .id(("batch", i))
+                            .debug_selector(move || format!("batch-{i}"))
+                            .cursor_pointer()
+                            .bg(rgb(theme::SURFACE))
+                            .mb_2()
+                            .p_3()
+                            .rounded_md()
+                            .child(format!(
+                                "{} · {} · 跳过 {} 行 · 查看明细 ›",
+                                h.created_utc, h.id, h.skipped
+                            ))
+                            .child(div().text_color(rgb(theme::MUTED)).child(format!(
+                                "原始 {}　　当前 {}",
+                                summary(&h.original),
+                                summary(&h.current)
+                            )))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.fetch_history(
+                                    |w| w.batch_rows(id.clone()),
+                                    |p, lines| p.details = Some(lines),
+                                    cx,
+                                )
+                            }))
+                    })),
+            )
+    }
     fn select_file(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -75,6 +253,7 @@ impl Desktop {
                             message: "核对下方交易。确认前不会写入账本。".into(),
                             preview: Some(p),
                             confirm: false,
+                            ..Default::default()
                         },
                         Err(message) => ImportPage {
                             message,
@@ -144,11 +323,21 @@ impl Desktop {
         if self.worker.is_none() {
             return panel.child("账本不可用");
         }
+        if let Some((n, rows)) = &self.import_page.history {
+            return self.history_view(panel, *n, rows, cx);
+        }
         let panel = panel.child(
-            div().flex().child(
-                button("pick-import", "选择 CSV / XLSX")
-                    .on_click(cx.listener(|s, _, _, cx| s.select_file(cx))),
-            ),
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    button("history-open", "导入历史")
+                        .on_click(cx.listener(|s, _, _, cx| s.history_page(0, cx))),
+                )
+                .child(
+                    button("pick-import", "选择 CSV / XLSX")
+                        .on_click(cx.listener(|s, _, _, cx| s.select_file(cx))),
+                ),
         );
         let Some(p) = &self.import_page.preview else {
             return panel;

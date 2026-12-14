@@ -763,6 +763,12 @@ mod native_ui {
             view.read_with(cx, |s, _| {
                 assert!(s.import_page.message.contains("已入账 1 笔"))
             });
+            click(cx, "history-open");
+            click(cx, "batch-0");
+            assert!(cx.debug_bounds("history-back").is_some());
+            click(cx, "history-back");
+            click(cx, "history-close");
+            assert!(cx.debug_bounds("pick-import").is_some());
             click(cx, "nav-1");
             view.read_with(cx, |s, _| {
                 assert_eq!(s.rows.len(), 1);
