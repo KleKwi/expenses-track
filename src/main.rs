@@ -1612,6 +1612,51 @@ mod native_ui {
         });
     }
     #[test]
+    fn entry_tab_and_shift_tab_preserve_both_inputs() {
+        with_window(|worker, view, cx| {
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            click(cx, "new-entry");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("12");
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                assert!(
+                    view.read(cx)
+                        .draft
+                        .as_ref()
+                        .unwrap()
+                        .field_focused(w, cx, true)
+                )
+            });
+            cx.simulate_input("早餐");
+            cx.simulate_keystrokes("shift-tab");
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                assert!(
+                    view.read(cx)
+                        .draft
+                        .as_ref()
+                        .unwrap()
+                        .field_focused(w, cx, false)
+                )
+            });
+            cx.simulate_input(".99");
+            click(cx, "review");
+            let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            assert!(rows().is_empty());
+            click(cx, "done");
+            let saved = rows();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].fen, 1299);
+            assert_eq!(saved[0].note, "早餐");
+        });
+    }
+    #[test]
     fn escape_keeps_unsaved_entry_editable() {
         with_window(|worker, view, cx| {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
