@@ -46,7 +46,10 @@ fn upgrade_v1(db: &mut Connection, path: &Path) -> rusqlite::Result<()> {
 mod backup;
 #[path = "batch.rs"]
 mod batch;
+#[path = "categories.rs"]
+mod categories;
 pub use backup::Snapshot;
+pub use categories::{Catalog, Category, CategoryChange};
 #[path = "history.rs"]
 mod history;
 pub use history::History;
@@ -150,7 +153,7 @@ impl Ledger {
         let changed=if let Some(e)=replacement {
             let kind=if e.income{"income"}else{"expense"};
             tx.execute("UPDATE entries SET kind=?3, amount_fen=?4, occurred_day=?5, note=?6,
-                category_id=(SELECT id FROM categories WHERE direction=?3 AND name=?7 AND active=1),
+                category_id=(SELECT id FROM categories WHERE direction=?3 AND name=?7 AND (active=1 OR categories.id=entries.category_id)),
                 version=version+1,updated_at=CURRENT_TIMESTAMP
                 WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version,kind,e.fen,e.day,e.note,e.category])
         }else{
