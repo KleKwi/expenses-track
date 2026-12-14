@@ -80,29 +80,30 @@ impl Ledger {
         if !valid_day(start) || !valid_day(end) || start > end {
             return Err("导出日期范围无效".into());
         }
-        if tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.income,f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code())]).map_err(sql_error)? {return Err("当前 CSV 格式不能保留商户或时间，请使用完整备份".into());}
-        let v2 = tx
-            .prepare(&format!(
-                "SELECT 1 {FILTER_BASE} AND kind IN ('refund','transfer') LIMIT 1"
-            ))
-            .map_err(sql_error)?
-            .exists(params![
-                start,
-                end,
-                f.income,
-                f.category,
-                f.keyword,
-                f.imported,
-                f.statement_format.map(|s| s.code())
-            ])
-            .map_err(sql_error)?;
+        let details = tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.income,f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code())]).map_err(sql_error)?;
+        let v2 = details
+            || tx
+                .prepare(&format!(
+                    "SELECT 1 {FILTER_BASE} AND kind IN ('refund','transfer') LIMIT 1"
+                ))
+                .map_err(sql_error)?
+                .exists(params![
+                    start,
+                    end,
+                    f.income,
+                    f.category,
+                    f.keyword,
+                    f.imported,
+                    f.statement_format.map(|s| s.code())
+                ])
+                .map_err(sql_error)?;
         let mut q = tx
             .prepare(&format!(
                 "SELECT e.id,occurred_day,kind,amount_fen,coalesce(name,''),note,
              (SELECT account FROM import_rows WHERE entry_id=e.id),
              (SELECT external_id FROM import_rows WHERE entry_id=e.id),e.original_id,
 (SELECT account FROM import_rows WHERE entry_id=e.original_id),
-(SELECT external_id FROM import_rows WHERE entry_id=e.original_id)
+(SELECT external_id FROM import_rows WHERE entry_id=e.original_id),e.merchant,e.occurred_time
              {FILTER_BASE} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC"
             ))
             .map_err(sql_error)?;
@@ -157,6 +158,8 @@ impl Ledger {
                         ps.to_owned(),
                         text(&pa),
                         text(&pi),
+                        text(&r.get::<_, Option<String>>(11)?.unwrap_or_default()),
+                        text(&r.get::<_, Option<String>>(12)?.unwrap_or_default()),
                     ])
                 },
             )
@@ -165,8 +168,8 @@ impl Ledger {
             .terminator(csv::Terminator::CRLF)
             .from_writer(vec![0xef, 0xbb, 0xbf]);
         let mut count = 0;
-        csv.write_record(if v2 { &V2[..] } else { &HEADER[..] })
-            .map_err(|_| "导出表头失败")?;
+        let header = export_header(v2, details);
+        csv.write_record(&header).map_err(|_| "导出表头失败")?;
         for row in rows {
             let row = row.map_err(sql_error)?;
 
@@ -174,7 +177,7 @@ impl Ledger {
             if count >= MAX_ROWS || csv.get_ref().len() > MAX_BYTES {
                 return Err("导出超过回导上限，请缩小范围".into());
             }
-            csv.write_record(&row[..if v2 { 11 } else { 8 }])
+            csv.write_record(&row[..header.len()])
                 .map_err(|_| "导出记录失败")?;
         }
         let bytes = csv.into_inner().map_err(|_| "导出编码失败")?;
@@ -184,18 +187,56 @@ impl Ledger {
     }
 }
 
+// V2 optional column group: legacy readers reject the unfamiliar header rather than dropping details.
+fn export_header(v2: bool, details: bool) -> Vec<&'static str> {
+    let mut columns = if v2 { V2.to_vec() } else { HEADER.to_vec() };
+    if details {
+        columns.extend(["商户", "交易时间"]);
+    }
+    columns
+}
 pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
     let mut rows = read_csv(bytes)?.into_iter();
     let header = rows.next().ok_or("缺少表头")?.fields;
-    let v2 = header == V2;
+    let details = header == export_header(true, true);
+    let v2 = details || header == V2;
     if !v2 && header != HEADER {
         return Err("导出文件版本或表头错误".into());
     }
     rows.map(|row| {
-        if row.fields.len() != if v2 { 11 } else { 8 } {
+        if row.fields.len() != header.len() {
             return Err("导出文件列数错误".into());
         }
-        let (base, tail) = row.fields.split_at(8);
+        let (fields, merchant, occurred_time) = if details {
+            let m = untext(&row.fields[11])?;
+            let t = untext(&row.fields[12])?;
+            if !m.is_empty()
+                && (m.trim().is_empty()
+                    || m.chars().count() > 200
+                    || m.chars().any(char::is_control))
+            {
+                return Err("导出商户无效".into());
+            }
+            if !t.is_empty()
+                && !(t.len() == 8
+                    && t.as_bytes().iter().enumerate().all(|(i, b)| match i {
+                        2 | 5 => *b == b':',
+                        3 | 6 => matches!(b, b'0'..=b'5'),
+                        _ => b.is_ascii_digit(),
+                    })
+                    && t.as_str() < "24:00:00")
+            {
+                return Err("导出交易时间无效".into());
+            }
+            (
+                &row.fields[..11],
+                (!m.is_empty()).then_some(m),
+                (!t.is_empty()).then_some(t),
+            )
+        } else {
+            (&row.fields[..], None, None)
+        };
+        let (base, tail) = fields.split_at(8);
         let [source, account, id, day, kind, amount, category, note] = base else {
             unreachable!()
         };
@@ -248,8 +289,8 @@ pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
             account,
             external_id,
             state: Outcome::Ready(Entry {
-                merchant: None,
-                occurred_time: None,
+                merchant,
+                occurred_time,
                 day: day.clone(),
                 income,
                 fen: Money::parse_yuan(amount)?.fen(),
@@ -280,6 +321,13 @@ mod tests {
 
     #[test]
     fn event_csv_cross_ledger() {
+        roundtrip(false);
+    }
+    #[test]
+    fn detailed_events_cross_ledger() {
+        roundtrip(true);
+    }
+    fn roundtrip(details: bool) {
         use super::super::Special;
         let a = super::super::tests::temp();
         let b = super::super::tests::temp();
@@ -288,7 +336,13 @@ mod tests {
         let mut e = fixture(100, "2026-01-01");
         e.income = false;
         e.category = "餐饮".into();
+        if details {
+            e.merchant = Some("=茶,馆🍵".into());
+            e.occurred_time = Some("23:59:59".into());
+        }
         src.save("p", &e).unwrap();
+        e.merchant = None;
+        e.occurred_time = None;
         e.fen = 30;
         src.save_event("r", &e, Some(&Special::Refund(Some("p".into()))))
             .unwrap();
@@ -302,6 +356,11 @@ mod tests {
         assert_eq!(n, 5);
         let s = String::from_utf8(data.clone()).unwrap();
         assert!(s.contains("expenses-track-v2"));
+        assert_eq!(s.contains("商户,交易时间"), details);
+        if details {
+            assert!(s.contains("'=茶,馆🍵"));
+            assert!(decode_export(s.replace("23:59:59", "24:00:00").as_bytes()).is_err());
+        }
         assert!(
             decode_export(
                 s.replace("local,', 'p", "broken")
