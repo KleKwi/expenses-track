@@ -1441,6 +1441,14 @@ mod native_ui {
             click(cx, "pick-import");
             assert!(!cx.did_prompt_for_paths());
             click(cx, "keep-preview");
+            click(cx, "pick-import");
+            click(cx, "replace-preview");
+            assert!(cx.did_prompt_for_paths());
+            assert!(!cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx))));
+            cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("resume-preview").is_some());
+            click(cx, "resume-preview");
             for path in [None, Some("missing-replacement.csv"), Some("ledger-v1.csv")] {
                 view.read_with(cx, |s, _| {
                     assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 1)

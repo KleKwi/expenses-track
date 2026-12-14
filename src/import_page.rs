@@ -415,6 +415,15 @@ impl Desktop {
         })
         .detach();
     }
+    pub(super) fn confirm_preview_close(&mut self) {
+        let page = &mut self.import_page;
+        if page.loading.0.is_some() {
+            page.loading.cancel();
+            page.message = "已取消更换文件，保留原文件的核对结果。".into();
+        }
+        page.replacing = false;
+        page.closing = true;
+    }
     pub(super) fn import_panel(&self, cx: &mut Context<Self>) -> Div {
         let panel = div().flex().flex_col().flex_1().min_h_0().gap_3();
         if self.busy {
