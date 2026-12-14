@@ -205,6 +205,46 @@ mod tests {
     use super::*;
     use crate::storage::{Entry, tests::temp};
     #[test]
+    fn failed_safety_copy_preserves_current_ledger_after_restart() {
+        let p = temp();
+        let source = temp();
+        let dir = temp();
+        fs::create_dir(&dir).unwrap();
+        let occupied = dir.join("occupied.db");
+        fs::write(&occupied, b"keep").unwrap();
+        let mut db = Ledger::open(&p).unwrap();
+        let info = db.snapshot(&source).unwrap();
+        let bytes = fs::read(&source).unwrap();
+        let entry = Entry {
+            income: false,
+            day: "2026-01-02".into(),
+            category: "餐饮".into(),
+            fen: 1234,
+            note: "备份后新增".into(),
+        };
+        db.save("after", &entry).unwrap();
+        for safety in [dir.join("missing").join("safe.db"), occupied.clone()] {
+            let err = db.restore(&source, &info, &safety).unwrap_err();
+            assert!(err.starts_with("无法生成安全副本"), "{err}");
+            drop(db);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read(&occupied).unwrap(), b"keep");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            db = Ledger::open(&p).unwrap();
+            assert_eq!(db.revision().unwrap(), 1);
+            let rows = db.recent().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].fen, 1234);
+            db.save("after", &entry).unwrap();
+            assert_eq!(db.revision().unwrap(), 1);
+        }
+        drop(db);
+        for file in [p, source, occupied] {
+            fs::remove_file(file).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
     fn restore_preserves_receipts_and_rolls_back_failure() {
         let p = temp();
         let source = temp();
