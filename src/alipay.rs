@@ -94,13 +94,27 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
                     && matches!(f[5].trim(), "收入" | "不计收支")
                     && f[1].contains("退款")
             });
-            let state = fields.map_or(Outcome::Invalid("支付宝列数不符"), |f| {
-                classify(f, refund)
+            let transfer = fields.is_some_and(|f| {
+                matches!(
+                    (f[1].trim(), f[5].trim(), f[8].trim()),
+                    ("余额充值", "不计收支", "交易成功" | "充值成功")
+                        | ("余额提现", "不计收支", "交易成功" | "提现成功")
+                )
             });
-            let manual_only = refund && matches!(state, Outcome::Ready(_));
+            let mut state = fields.map_or(Outcome::Invalid("支付宝列数不符"), |f| {
+                classify(f, refund || transfer)
+            });
+            if transfer && let Outcome::Ready(e) = &mut state {
+                e.category.clear();
+            }
+            let manual_only = (refund || transfer) && matches!(state, Outcome::Ready(_));
             Candidate {
                 manual_only,
-                event: manual_only.then_some(crate::storage::ImportEvent::Refund(None)),
+                event: manual_only.then_some(if transfer {
+                    crate::storage::ImportEvent::Transfer
+                } else {
+                    crate::storage::ImportEvent::Refund(None)
+                }),
                 line: row.line,
                 account: format!("alipay:{account}"),
                 external_id: row.fields.get(9).map_or("", |id| id.trim()).into(),
@@ -110,8 +124,8 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
         .collect())
 }
 
-fn classify(f: &[String], refund: bool) -> Outcome {
-    let income = if refund {
+fn classify(f: &[String], special: bool) -> Outcome {
+    let income = if special {
         false
     } else {
         match f[8].trim() {
@@ -209,6 +223,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn balance_transfer_needs_confirmation() {
+        let parse = |kind: &str, status: &str, direction: &str| {
+            decode(
+                sample()
+                    .replace("餐饮美食", kind)
+                    .replace("交易成功", status)
+                    .replace("支出", direction)
+                    .as_bytes(),
+            )
+            .unwrap()
+            .remove(0)
+        };
+        for (kind, status) in [("余额充值", "充值成功"), ("余额提现", "交易成功")] {
+            let c = parse(kind, status, "不计收支");
+            assert!(c.manual_only && c.event == Some(crate::storage::ImportEvent::Transfer));
+            assert!(matches!(c.state,Outcome::Ready(e) if e.category.is_empty() && e.fen==120));
+        }
+        for (kind, status, direction) in [
+            ("转账", "交易成功", "不计收支"),
+            ("余额充值", "交易成功", "支出"),
+            ("余额提现", "充值成功", "不计收支"),
+            ("余额提现", "处理中", "不计收支"),
+        ] {
+            let c = parse(kind, status, direction);
+            assert!(c.event.is_none() && matches!(c.state, Outcome::Review(_)));
+        }
+    }
     #[test]
     fn refund_requires_manual_selection_and_replays() {
         let data = sample()
