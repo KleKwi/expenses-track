@@ -1,7 +1,10 @@
 //! Bounded container decoding. Template validation must precede posting.
+#[path = "template.rs"]
+mod template;
 #[path = "xlsx.rs"]
 mod xlsx;
 use std::io::Read;
+pub use template::{Candidate, Outcome, ledger_v1};
 pub use xlsx::{check_xlsx, read_xlsx};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_ROWS: usize = 50000;
