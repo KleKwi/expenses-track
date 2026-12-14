@@ -16,6 +16,49 @@ pub const INCOME: &[&str] = &["工资", "其他", "未分类"];
 
 const IMPORT_SCHEMA: &str = include_str!("../migrations/0002_import.sql");
 const EVENT_SCHEMA: &str = include_str!("../migrations/0003_events.sql");
+const DIGEST_SCHEMA: &str = include_str!("../migrations/0005_digest.sql");
+#[test]
+fn digest_upgrade_preserves_legacy_batches() {
+    let db = Connection::open_in_memory().unwrap();
+    for sql in [
+        include_str!("../migrations/0001_init.sql"),
+        IMPORT_SCHEMA,
+        EVENT_SCHEMA,
+        IMPORT_EVENTS,
+    ] {
+        db.execute_batch(sql).unwrap();
+    }
+    db.execute_batch("INSERT INTO import_batches(id,template,base_revision) VALUES('a','ledger-v1',0),('b','ledger-v1',1)").unwrap();
+    db.execute_batch(DIGEST_SCHEMA).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM import_batches WHERE file_digest IS NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    assert!(
+        db.execute(
+            "UPDATE import_batches SET file_digest=zeroblob(31) WHERE id='a'",
+            []
+        )
+        .is_err()
+    );
+    db.execute(
+        "UPDATE import_batches SET file_digest=zeroblob(32) WHERE id='a'",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "UPDATE import_batches SET file_digest=zeroblob(32) WHERE id='b'",
+            []
+        )
+        .is_err()
+    );
+}
 const IMPORT_EVENTS: &str = include_str!("../migrations/0004_import_events.sql");
 fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<()> {
     let token: String = db.query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))?;
@@ -51,6 +94,9 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version >= 3 {
         expected.execute_batch(EVENT_SCHEMA)?;
     }
+    if version >= 4 {
+        expected.execute_batch(IMPORT_EVENTS)?;
+    }
     if backup::schema(&tx)? != backup::schema(&expected)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -60,7 +106,10 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version < 3 {
         tx.execute_batch(EVENT_SCHEMA)?;
     }
-    tx.execute_batch(IMPORT_EVENTS)?;
+    if version < 4 {
+        tx.execute_batch(IMPORT_EVENTS)?;
+    }
+    tx.execute_batch(DIGEST_SCHEMA)?;
     if tx.prepare("PRAGMA foreign_key_check")?.exists([])?
         || tx.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
     {
@@ -112,17 +161,18 @@ impl Ledger {
             tx.execute_batch(IMPORT_SCHEMA)?;
             tx.execute_batch(EVENT_SCHEMA)?;
             tx.execute_batch(IMPORT_EVENTS)?;
+            tx.execute_batch(DIGEST_SCHEMA)?;
             tx.commit()?;
         }
         let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
         if number("PRAGMA application_id")? != 1163415635
-            || !matches!(number("PRAGMA user_version")?, 1..=4)
+            || !matches!(number("PRAGMA user_version")?, 1..=5)
             || number("SELECT revision FROM ledger_meta WHERE singleton=1 AND currency='CNY'")? < 0
         {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let version = number("PRAGMA user_version")?;
-        if version < 4 {
+        if version < 5 {
             upgrade(&mut db, path, version)?;
         }
         let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
@@ -947,7 +997,7 @@ mod tests {
         assert_eq!(
             db.0.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            4
+            5
         );
         assert!(
             db.0.execute(
@@ -1038,7 +1088,7 @@ mod tests {
                 .map(|e| e.path())
                 .find(|p| p.extension().unwrap() == "sqlite")
                 .unwrap();
-            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 4 })] {
+            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 5 })] {
                 let db =
                     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 assert_eq!(
