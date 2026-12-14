@@ -1212,6 +1212,7 @@ mod tests {
     fn sample_batch() -> Batch {
         Batch {
             id: "lost".into(),
+            format: None,
             file_digest: None,
             revision: 0,
             rows: vec![Posting {

@@ -16,6 +16,7 @@ pub struct Posting {
 }
 #[derive(Debug, Clone)]
 pub struct Batch {
+    pub format: Option<crate::import::StatementFormat>,
     pub file_digest: Option<[u8; 32]>,
     pub id: String,
     pub revision: i64,
@@ -84,14 +85,21 @@ impl Ledger {
             .map_err(|e| e.to_string())?;
         let previous = tx
             .query_row(
-                "SELECT base_revision,file_digest FROM import_batches WHERE id=?1",
+                "SELECT base_revision,file_digest,statement_format FROM import_batches WHERE id=?1",
                 [&b.id],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<Vec<u8>>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        if let Some((rev, digest)) = previous {
+        if let Some((rev, digest, format)) = previous {
             return if rev == b.revision
+                && format.as_deref() == b.format.map(|f| f.code())
                 && digest.as_deref() == b.file_digest.as_ref().map(|d| d.as_slice())
                 && read_rows(&tx, &b.id).map_err(|e| e.to_string())? == b.rows
             {
@@ -122,8 +130,8 @@ impl Ledger {
 }
 fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
     db.execute(
-        "INSERT INTO import_batches(id,template,base_revision,file_digest) VALUES(?1,'ledger-v1',?2,?3)",
-        params![b.id, b.revision,b.file_digest.as_ref().map(|d|d.as_slice())],
+        "INSERT INTO import_batches(id,template,base_revision,file_digest,statement_format) VALUES(?1,'ledger-v1',?2,?3,?4)",
+        params![b.id, b.revision,b.file_digest.as_ref().map(|d|d.as_slice()),b.format.map(|f|f.code())],
     )?;
     let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin,original_id) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=CASE WHEN ?1='income' THEN 'income' ELSE 'expense' END AND name=?4 AND active=1),?5,'import',?7) RETURNING id")?;
     let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12)")?;
@@ -211,6 +219,7 @@ mod tests {
         };
         let mut b = Batch {
             id: "events".into(),
+            format: None,
             file_digest: None,
             revision: 0,
             rows: vec![
@@ -243,6 +252,7 @@ mod tests {
         let mut db = Ledger::open(&path).unwrap();
         let batch = Batch {
             id: "restart-test".into(),
+            format: Some(crate::import::StatementFormat::Wechat),
             file_digest: Some([7; 32]),
             revision: 0,
             rows: (1..=3)
@@ -289,6 +299,9 @@ mod tests {
         assert_eq!(db.batch_rows(&batch.id).unwrap(), batch.rows);
         assert_eq!(find_file(&db.0, &[7; 32]).unwrap(), Some(batch.id.clone()));
         let mut changed = batch.clone();
+        changed.format = Some(crate::import::StatementFormat::Alipay);
+        assert!(db.post_batch(&changed).unwrap_err().contains("批次编号"));
+        changed.format = batch.format;
         changed.file_digest = Some([8; 32]);
         assert!(db.post_batch(&changed).unwrap_err().contains("批次编号"));
         let mut repeated = batch.clone();
@@ -325,6 +338,7 @@ mod tests {
         };
         let mut b = Batch {
             id: "first".into(),
+            format: None,
             file_digest: None,
             revision: 0,
             rows: vec![p.clone(), Posting { line: 4, ..p }],

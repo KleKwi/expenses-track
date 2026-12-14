@@ -63,6 +63,7 @@ pub enum FilePreview {
 }
 #[derive(Debug)]
 pub struct Preview {
+    format: Option<crate::import::StatementFormat>,
     file_digest: Option<[u8; 32]>,
     pub items: Vec<Item>,
     id: String,
@@ -134,6 +135,7 @@ impl Preview {
         }
         Ok(Batch {
             id: self.id.clone(),
+            format: self.format,
             file_digest: self.file_digest,
             revision: self.revision,
             rows,
@@ -144,6 +146,7 @@ impl Worker {
     pub fn preview_file(
         &self,
         rows: Vec<Candidate>,
+        format: crate::import::StatementFormat,
         digest: [u8; 32],
     ) -> Result<Receiver<Result<FilePreview>>> {
         self.with_ledger(move |db| {
@@ -155,6 +158,7 @@ impl Worker {
                 });
             }
             let mut p = db.preview(rows).map_err(|e| e.to_string())?;
+            p.format = Some(format);
             p.file_digest = Some(digest);
             Ok(FilePreview::New(p))
         })
@@ -315,6 +319,7 @@ if special_ids.contains(&c.line)
             })
             .collect();
         Ok(Preview {
+            format: None,
             file_digest: None,
             items,
             id,
@@ -615,6 +620,7 @@ mod tests {
             let rows = ledger_v1(&read_csv(csv.as_bytes()).unwrap()).unwrap();
             w.preview_file(
                 rows,
+                crate::import::StatementFormat::Ledger,
                 crate::import::statement_digest(csv.as_bytes()).unwrap(),
             )
             .unwrap()

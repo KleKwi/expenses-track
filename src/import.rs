@@ -82,6 +82,17 @@ pub enum StatementFormat {
     Alipay,
     Wechat,
 }
+impl StatementFormat {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Ledger => "ledger-v1",
+            Self::ExportV1 => "export-v1",
+            Self::ExportV2 => "export-v2",
+            Self::Alipay => "alipay",
+            Self::Wechat => "wechat",
+        }
+    }
+}
 pub fn decode_statement(bytes: &[u8]) -> Result<(StatementFormat, Vec<Candidate>), String> {
     use StatementFormat::*;
     if bytes.starts_with(b"PK\x03\x04") {

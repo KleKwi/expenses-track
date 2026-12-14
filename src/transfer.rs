@@ -333,6 +333,7 @@ mod tests {
         source
             .post_batch(&Batch {
                 id: "batch".into(),
+                format: None,
                 file_digest: None,
                 revision: source.revision().unwrap(),
                 rows: vec![Posting {

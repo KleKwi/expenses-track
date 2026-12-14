@@ -74,15 +74,16 @@ fn signed_import_totals() {
 }
 #[cfg(test)]
 pub(super) fn decode(path: &std::path::Path) -> Result<Vec<import::Candidate>, String> {
-    read_statement(path).map(|(rows, _)| rows)
+    read_statement(path).map(|(rows, _, _)| rows)
 }
 pub(super) fn read_statement(
     path: &std::path::Path,
-) -> Result<(Vec<import::Candidate>, [u8; 32]), String> {
+) -> Result<(Vec<import::Candidate>, import::StatementFormat, [u8; 32]), String> {
     let f = std::fs::File::open(path).map_err(|_| "无法读取文件，请检查路径和权限")?;
     let bytes = import::read_limited(f)?;
     let digest = import::statement_digest(&bytes)?;
-    Ok((import::decode_statement(&bytes)?.1, digest))
+    let (format, rows) = import::decode_statement(&bytes)?;
+    Ok((rows, format, digest))
 }
 
 pub(super) fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
@@ -310,12 +311,12 @@ impl Desktop {
                                 if canceled.load(Ordering::Acquire) {
                                     return Err("已取消".into());
                                 }
-                                let (rows, digest) = read_statement(&path)?;
+                                let (rows, format, digest) = read_statement(&path)?;
                                 if canceled.load(Ordering::Acquire) {
                                     return Err("已取消".into());
                                 }
                                 worker
-                                    .preview_file(rows, digest)?
+                                    .preview_file(rows, format, digest)?
                                     .recv()
                                     .map_err(|_| "预览线程已关闭")?
                             })

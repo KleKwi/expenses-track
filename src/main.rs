@@ -1392,10 +1392,10 @@ mod native_ui {
             assert!(cx.debug_bounds("pick-import").is_some());
             use expenses_track::storage::FilePreview;
             let preview = || {
-                let (rows, digest) =
+                let (rows, format, digest) =
                     import_page::read_statement(std::path::Path::new("ledger-v1.csv")).unwrap();
                 worker
-                    .preview_file(rows, digest)
+                    .preview_file(rows, format, digest)
                     .unwrap()
                     .recv()
                     .unwrap()
