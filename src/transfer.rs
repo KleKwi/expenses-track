@@ -287,8 +287,14 @@ mod tests {
         );
         let p = dst.preview(decode_export(&data).unwrap()).unwrap();
         assert_eq!(
-            (p.totals().count, p.totals().expense, p.totals().income),
-            (5, 40, 30)
+            (
+                p.totals().count,
+                p.totals().expense,
+                p.totals().income,
+                p.totals().refunds,
+                p.totals().transfers
+            ),
+            (5, 40, 30, 60, 30)
         );
         dst.post_batch(&p.batch().unwrap()).unwrap();
         drop(dst);

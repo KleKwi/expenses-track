@@ -485,6 +485,12 @@ impl Desktop {
             money(t.expense),
             t.pending
         ));
+        let panel = panel.child(format!(
+            "支出原额 {} · 退款 {} · 内部转账 {}（不计收支）",
+            money(t.expense + t.refunds),
+            money(t.refunds),
+            money(t.transfers)
+        ));
         let panel = panel.when(t.pending_possible > 0, |panel| {
             panel.child(format!("待核对中有 {} 笔疑似重复：日期、收支方向和金额相同，未默认选中。请逐笔核对后保留或跳过。", t.pending_possible))
         });

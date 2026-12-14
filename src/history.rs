@@ -8,14 +8,7 @@ pub struct History {
     pub skipped: usize,
 }
 fn add(t: &mut Totals, kind: String, fen: i64) {
-    t.count += 1;
-    if kind == "income" {
-        t.income += i128::from(fen)
-    } else if kind == "refund" {
-        t.expense -= i128::from(fen)
-    } else if kind == "expense" {
-        t.expense += i128::from(fen)
-    }
+    t.record(&kind, fen);
 }
 impl Worker {
     pub fn history(&self, page: u32) -> Result<Receiver<Result<Vec<History>>>> {

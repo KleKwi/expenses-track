@@ -32,6 +32,24 @@ pub struct Totals {
     pub pending_possible: usize,
     pub income: i128,
     pub expense: i128,
+    pub refunds: i128,
+    pub transfers: i128,
+}
+impl Totals {
+    pub(super) fn record(&mut self, kind: &str, amount: i64) {
+        let fen = i128::from(amount);
+        self.count += 1;
+        match kind {
+            "income" => self.income += fen,
+            "expense" => self.expense += fen,
+            "refund" => {
+                self.refunds += fen;
+                self.expense -= fen;
+            }
+            "transfer" => self.transfers += fen,
+            _ => unreachable!("invalid posting kind"),
+        }
+    }
 }
 #[derive(Debug)]
 pub struct Preview {
@@ -60,16 +78,13 @@ impl Preview {
                 }
                 Some(true) => {
                     if let Outcome::Ready(e) = &i.source.state {
-                        t.count += 1;
-                        if matches!(i.source.event, Some(ImportEvent::Refund(_))) {
-                            t.expense -= i128::from(e.fen)
-                        } else if i.source.event.is_some() {
-                            continue;
-                        } else if e.income {
-                            t.income += i128::from(e.fen)
-                        } else {
-                            t.expense += i128::from(e.fen)
-                        }
+                        let kind = match &i.source.event {
+                            Some(ImportEvent::Refund(_)) => "refund",
+                            Some(ImportEvent::Transfer) => "transfer",
+                            None if e.income => "income",
+                            None => "expense",
+                        };
+                        t.record(kind, e.fen);
                     }
                 }
                 _ => {}
