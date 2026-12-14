@@ -28,20 +28,23 @@ fn local_answer(worker: &Worker, metric: Metric, filter: Filter) -> Result<Answe
         .and_then(|r| r.recv().ok())
         .and_then(Result::ok)
         .ok_or("账本读取失败")?;
+    Ok(render_answer(&m, metric, filter))
+}
+fn render_answer(m: &expenses_track::storage::Matches, metric: Metric, filter: Filter) -> Answer {
     let selected = filter.category.as_deref();
-    let rows = question::breakdown(&m, selected);
+    let rows = question::breakdown(m, selected);
     let mut lines = vec![format!(
-        "{} 至 {} · {} · 仅统计支出，未抵扣退款",
+        "{} 至 {} · {} · 退款按到账月抵减支出，不计入消费笔数",
         filter.start.as_deref().unwrap_or_default(),
         filter.end.as_deref().unwrap_or_default(),
         selected.unwrap_or("全部分类")
     )];
-    let yuan = |v: i128| format!("¥{}.{:02}", v / 100, v % 100);
+    use crate::yuan;
     if rows.is_empty() {
-        lines.push("该期间暂无流水".into())
+        lines.push("该期间没有匹配的支出或退款".into())
     } else {
         match metric {
-            Metric::Net => lines.push(format!("支出 {}", yuan(rows.iter().map(|r| r.fen).sum()))),
+            Metric::Net => lines.push(format!("净支出 {}", yuan(rows.iter().map(|r| r.fen).sum()))),
             Metric::Count => lines.push(format!(
                 "消费 {} 笔",
                 rows.iter().map(|r| r.count).sum::<usize>()
@@ -60,17 +63,28 @@ fn local_answer(worker: &Worker, metric: Metric, filter: Filter) -> Result<Answe
                         share
                     ))
                 }
-                lines.push("按整月支出排名和计算占比，四舍五入可能产生尾差".into())
+                lines.push("按整月净支出排名和计算占比，四舍五入可能产生尾差".into())
             }
         }
     }
-    Ok(Answer {
+    Answer {
         filter,
         lines,
         revision: m.revision,
         metric,
         stale: false,
-    })
+    }
+}
+#[core::prelude::v1::test]
+fn refund_only_answer() {
+    let mut m = expenses_track::storage::Matches::default();
+    m.expense = -9;
+    m.categories.insert("餐饮".into(), -9);
+    m.category_counts.insert("餐饮".into(), 0);
+    let answer = |metric| render_answer(&m, metric, Filter::default()).lines;
+    assert_eq!(answer(Metric::Net)[1], "净支出 −¥0.09");
+    assert_eq!(answer(Metric::Count)[1], "消费 0 笔");
+    assert!(answer(Metric::Share)[1].contains("暂无占比"));
 }
 pub(super) struct Assistant {
     answer: Option<Answer>,

@@ -1,4 +1,13 @@
 mod assistant;
+fn yuan(fen: i128) -> String {
+    let n = fen.unsigned_abs();
+    format!(
+        "{}¥{}.{:02}",
+        if fen < 0 { "−" } else { "" },
+        n / 100,
+        n % 100
+    )
+}
 mod entry;
 mod export_page;
 mod import_page;
@@ -160,12 +169,12 @@ impl Desktop {
                         } else {
                             ""
                         };
-                        let yuan = |n: i128| format!("¥{}.{:02}", n / 100, n % 100);
+
                         this.status = if result.count == 0 {
                             format!("{prefix}暂无匹配记录，可清空筛选")
                         } else {
                             format!(
-                                "{prefix}共 {} 笔　收入 {}　支出 {}",
+                                "{prefix}共 {} 笔　收入 {}　净支出 {}",
                                 result.count,
                                 yuan(result.income),
                                 yuan(result.expense)
@@ -211,14 +220,6 @@ impl Desktop {
         self.overview = Some(m);
     }
     fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let yuan = |v: i128| {
-            format!(
-                "{}¥{}.{:02}",
-                if v < 0 { "−" } else { "" },
-                v.abs() / 100,
-                v.abs() % 100
-            )
-        };
         let mut panel = div()
             .id("dashboard")
             .flex_1()
@@ -267,7 +268,7 @@ impl Desktop {
             div().flex().gap_4().children(
                 [
                     ("收入", m.income, 2),
-                    ("支出", m.expense, 1),
+                    ("净支出", m.expense, 1),
                     ("结余", m.income - m.expense, 0),
                 ]
                 .into_iter()
