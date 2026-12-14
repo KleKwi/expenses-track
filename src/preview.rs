@@ -123,9 +123,10 @@ impl Ledger {
             .map(|c| (c.income, c.name))
             .collect();
         let mut local = tx.prepare(
-            "SELECT e.id,kind='income',occurred_day,name,amount_fen,note
-            FROM entries e JOIN categories c ON c.id=e.category_id WHERE e.id=?1",
+            "SELECT e.id,kind='income',occurred_day,name,amount_fen,note,kind
+            FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE e.id=?1",
         )?;
+        let mut special_ids = HashSet::new();
         let mut keys = HashSet::new();
         let mut original = HashMap::new();
         let mut live = HashMap::new();
@@ -143,6 +144,12 @@ impl Ledger {
                         q.query([&c.account, &c.external_id])?
                     };
                     if let Some(r) = cursor.next()? {
+                        if c.account == super::transfer::LOCAL
+                            && matches!(r.get::<_, String>(6)?.as_str(), "refund" | "transfer")
+                        {
+                            special_ids.insert(c.external_id.as_str());
+                            continue;
+                        }
                         original
                             .insert((c.account.as_str(), c.external_id.as_str()), read_peer(r)?);
                     }
@@ -177,6 +184,17 @@ impl Ledger {
             .iter()
             .zip(decisions)
             .map(|(c, d)| {
+                if c.account == super::transfer::LOCAL
+                    && special_ids.contains(c.external_id.as_str())
+                    && matches!(c.state, Outcome::Ready(_))
+                {
+                    return (
+                        Status::Conflict,
+                        "编号已用于退款或内部转账".to_owned(),
+                        None,
+                        None,
+                    );
+                }
                 let unavailable = matches!(&c.state, Outcome::Ready(e)
                     if !categories.contains(&(e.income, e.category.clone())));
                 let (status, reason, peer, selected) = match d {
@@ -251,6 +269,37 @@ fn read_peer(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Entry)> {
 mod tests {
     use super::*;
     use crate::import::{ledger_v1, read_csv};
+    #[test]
+    fn legacy_local_ids_cannot_alias_special_events() {
+        use super::super::Special;
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let entry = Entry {
+            day: "2026-10-01".into(),
+            category: "餐饮".into(),
+            income: false,
+            fen: 100,
+            note: String::new(),
+        };
+        for (id, event) in [
+            ("refund", Special::Refund(None)),
+            ("transfer", Special::Transfer),
+        ] {
+            db.save_event(id, &entry, Some(&event)).unwrap();
+            let row = Candidate {
+                line: 2,
+                account: super::super::transfer::LOCAL.into(),
+                external_id: id.into(),
+                state: Outcome::Ready(entry.clone()),
+            };
+            let mut p = db.preview(vec![row]).unwrap();
+            assert_eq!(p.items[0].status, Status::Conflict);
+            assert!(p.choose(0, true).is_err());
+            assert_eq!(p.totals().count, 0);
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn preview_reimport_and_select() {
         let path = super::super::tests::temp();
