@@ -396,6 +396,9 @@ impl Desktop {
             money(t.expense),
             t.pending
         ));
+        let panel = panel.when(t.pending_possible > 0, |panel| {
+            panel.child(format!("待核对中有 {} 笔疑似重复：日期、收支方向和金额相同，未默认选中。请逐笔核对后保留或跳过。", t.pending_possible))
+        });
         if self.import_page.confirm {
             return panel
                 .child("确认将选中交易写入账本？暂不支持整批撤销，建议先备份。")
@@ -587,6 +590,16 @@ mod tests {
                 rows.len()
             );
             assert!(counts[0] > 0);
+            use expenses_track::import::{Decision, compare};
+            let mut new = 0;
+            for (row, decision) in rows.iter().zip(compare(&rows, &[], std::iter::empty())) {
+                match decision {
+                    Decision::New => new += 1,
+                    Decision::NotReady => (),
+                    other => println!("{key}: line {} {other:?}", row.line),
+                }
+            }
+            println!("{key}: new after in-file comparison {new}");
         }
     }
     #[test]

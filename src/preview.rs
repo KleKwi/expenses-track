@@ -28,6 +28,7 @@ impl Item {
 pub struct Totals {
     pub count: usize,
     pub pending: usize,
+    pub pending_possible: usize,
     pub income: i128,
     pub expense: i128,
 }
@@ -50,7 +51,12 @@ impl Preview {
         let mut t = Totals::default();
         for i in &self.items {
             match i.selected {
-                None => t.pending += 1,
+                None => {
+                    t.pending += 1;
+                    if i.status == Status::Possible {
+                        t.pending_possible += 1;
+                    }
+                }
                 Some(true) => {
                     if let Outcome::Ready(e) = &i.source.state {
                         t.count += 1;
@@ -264,11 +270,13 @@ mod tests {
         rows[0].external_id.clear();
         let mut p = preview(rows);
         assert_eq!(p.items[0].status, Status::Possible);
+        assert_eq!(p.totals().pending_possible, 1);
         assert_eq!(p.items[0].counterpart.as_ref().unwrap().fen, 1230);
         assert_eq!(p.items[1].status, Status::Existing);
         assert!(p.choose(1, true).is_err());
         assert!(p.batch().is_err());
         p.choose(0, true).unwrap();
+        assert_eq!(p.totals().pending_possible, 0);
         assert_eq!(p.totals().count, 1);
         assert!(p.batch().is_ok());
         p.choose(0, false).unwrap();
