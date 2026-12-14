@@ -284,7 +284,7 @@ pub enum Failure {
 }
 type Response = std::result::Result<Matches, Failure>;
 pub type Reply = Receiver<Response>;
-type Request = (Option<Change>, Filter, mpsc::Sender<Response>);
+type Request = Box<dyn FnOnce(&mut Result<Ledger>) + Send>;
 pub struct Worker(SyncSender<Request>, std::thread::JoinHandle<()>);
 impl Worker {
     pub fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
@@ -312,17 +312,7 @@ impl Worker {
                     Ledger::open(&path)
                         .map_err(|_| "账本无法打开，请检查文件、版本或权限".to_owned())
                 });
-                for (write, filter, respond) in rx {
-                    let result = match &mut db {
-                        Err(err) => Err(Failure::Unavailable(err.clone())),
-                        Ok(db) => (|| {
-                            if let Some(change) = write { db.apply(change)?;
-                            }
-                            db.search(&filter).map_err(|_| Failure::Refresh)
-                        })(),
-                    };
-                    let _ = respond.send(result);
-                }
+                for request in rx { request(&mut db); }
             })?;
         Ok(Self(tx, join))
     }
@@ -335,9 +325,35 @@ impl Worker {
         self.query(write, Filter::default())
     }
     pub fn query(&self, write: Option<Change>, filter: Filter) -> Result<Reply> {
+        self.enqueue(move |db| {
+            let db = db.as_mut().map_err(|e| Failure::Unavailable(e.clone()))?;
+            if let Some(change) = write {
+                db.apply(change)?;
+            }
+            db.search(&filter).map_err(|_| Failure::Refresh)
+        })
+    }
+    pub fn post_batch(&self, batch: Batch) -> Result<Receiver<Result<Receipt>>> {
+        self.with_ledger(move |db| db.post_batch(&batch))
+    }
+    pub fn batch_rows(&self, id: String) -> Result<Receiver<Result<Vec<Posting>>>> {
+        self.with_ledger(move |db| db.batch_rows(&id))
+    }
+    fn with_ledger<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Ledger) -> Result<T> + Send + 'static,
+    ) -> Result<Receiver<Result<T>>> {
+        self.enqueue(move |db| db.as_mut().map_err(|e| e.clone()).and_then(job))
+    }
+    fn enqueue<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Result<Ledger>) -> T + Send + 'static,
+    ) -> Result<Receiver<T>> {
         let (tx, rx) = mpsc::channel();
         self.0
-            .try_send((write, filter, tx))
+            .try_send(Box::new(move |db| {
+                let _ = tx.send(job(db));
+            }))
             .map_err(|e| e.to_string())?;
         Ok(rx)
     }
@@ -662,6 +678,37 @@ mod tests {
             }
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+    #[test]
+    fn worker_batch_receipt_after_lost_reply() {
+        let path = temp();
+        let worker = Worker::start(path.clone()).unwrap();
+        let b = Batch {
+            id: "lost".into(),
+            revision: 0,
+            rows: vec![Posting {
+                line: 3,
+                account: "a".into(),
+                external_id: "1".into(),
+                action: Ok(Entry {
+                    income: true,
+                    day: "2024-02-29".into(),
+                    category: "工资".into(),
+                    fen: 100,
+                    note: String::new(),
+                }),
+            }],
+        };
+        drop(worker.post_batch(b.clone()).unwrap());
+        let history = worker.batch_rows(b.id.clone()).unwrap();
+        let retry = worker.post_batch(b.clone()).unwrap();
+        let list = worker.request(None).unwrap();
+        worker.shutdown().unwrap();
+        assert_eq!(history.recv().unwrap().unwrap(), b.rows);
+        assert_eq!(retry.recv().unwrap().unwrap(), Receipt::Replayed);
+        assert_eq!(list.recv().unwrap().unwrap().count, 1);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn init_and_reopen() {
