@@ -1964,6 +1964,56 @@ mod native_ui {
         });
     }
     #[test]
+    fn edit_and_clear_transaction_details() {
+        with_window(|worker, view, cx| {
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            cx.simulate_resize(gpui::size(px(720.), px(720.)));
+            cx.run_until_parked();
+            let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            click(cx, "new-entry");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("16");
+            for (merchant, time) in [("面馆", "12:00:00"), ("茶馆", "09:01:02"), ("", "")] {
+                let previous = rows();
+                if !previous.is_empty() {
+                    click(cx, "edit-0");
+                }
+                for value in [None, Some(merchant), Some(time)] {
+                    cx.simulate_keystrokes("tab");
+                    cx.run_until_parked();
+                    if let Some(v) = value {
+                        cx.simulate_keystrokes("ctrl-a backspace");
+                        cx.run_until_parked();
+                        if !v.is_empty() {
+                            cx.simulate_input(v);
+                        }
+                    }
+                }
+                click(cx, "review");
+                assert_eq!(rows(), previous);
+                click(cx, "done");
+                let saved = rows();
+                assert_eq!(saved.len(), 1);
+                assert_eq!(
+                    saved[0].merchant.as_deref(),
+                    (!merchant.is_empty()).then_some(merchant)
+                );
+                assert_eq!(
+                    saved[0].occurred_time.as_deref(),
+                    (!time.is_empty()).then_some(time)
+                );
+                if let Some(before) = previous.first() {
+                    assert_eq!(saved[0].id, before.id);
+                    assert_eq!(saved[0].version, before.version + 1);
+                }
+            }
+        });
+    }
+    #[test]
     fn entry_validation_create_edit_and_delete() {
         with_window(|worker, view, cx| {
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
