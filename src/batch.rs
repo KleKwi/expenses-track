@@ -1,0 +1,175 @@
+use super::{Entry, Ledger, Result};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posting {
+    pub line: i64,
+    pub account: String,
+    pub external_id: String,
+    pub action: std::result::Result<Entry, String>,
+}
+#[derive(Debug, Clone)]
+pub struct Batch {
+    pub id: String,
+    pub revision: i64,
+    pub rows: Vec<Posting>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Receipt {
+    Committed,
+    Replayed,
+}
+
+fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
+    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
+    q.query_map([id], |r| {
+        let reason: String = r.get(3)?;
+        Ok(Posting {
+            line: r.get(0)?,
+            account: r.get(1)?,
+            external_id: r.get(2)?,
+            action: if reason.is_empty() {
+                Ok(Entry {
+                    income: r.get::<_, String>(4)? == "income",
+                    fen: r.get(5)?,
+                    day: r.get(6)?,
+                    category: r.get(7)?,
+                    note: r.get(8)?,
+                })
+            } else {
+                Err(reason)
+            },
+        })
+    })?
+    .collect()
+}
+impl Ledger {
+    pub fn batch_rows(&self, id: &str) -> Result<Vec<Posting>> {
+        read_rows(&self.0, id).map_err(|e| e.to_string())
+    }
+    pub fn post_batch(&mut self, b: &Batch) -> Result<Receipt> {
+        if b.id.trim().is_empty()
+            || b.rows.len() > crate::import::MAX_ROWS
+            || !b.rows.iter().any(|p| p.action.is_ok())
+            || b.rows.windows(2).any(|p| p[0].line >= p[1].line)
+        {
+            return Err("批次无有效交易或源行顺序错误".into());
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let previous = tx
+            .query_row(
+                "SELECT base_revision FROM import_batches WHERE id=?1",
+                [&b.id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(rev) = previous {
+            return if rev == b.revision
+                && read_rows(&tx, &b.id).map_err(|e| e.to_string())? == b.rows
+            {
+                Ok(Receipt::Replayed)
+            } else {
+                Err("批次编号已用于其他内容".into())
+            };
+        }
+        if tx
+            .execute(
+                "UPDATE ledger_meta SET revision=revision+1 WHERE singleton=1 AND revision=?1",
+                [b.revision],
+            )
+            .map_err(|e| e.to_string())?
+            != 1
+        {
+            return Err("账本已变化，请重新预览".into());
+        }
+        insert_rows(&tx, b).map_err(|e| format!("导入未完成：{e}"))?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Receipt::Committed)
+    }
+}
+fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO import_batches(id,template,base_revision) VALUES(?1,'ledger-v1',?2)",
+        params![b.id, b.revision],
+    )?;
+    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin) VALUES(lower(hex(randomblob(16))),?1,?2,?3,(SELECT id FROM categories WHERE direction=?1 AND name=?4 AND active=1),?5,'import') RETURNING id")?;
+    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10)")?;
+    let mut skip=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES(?1,?2,?3,?4,?5)")?;
+    for p in &b.rows {
+        match &p.action {
+            Ok(e) => {
+                let kind = if e.income { "income" } else { "expense" };
+                let id: String = entry
+                    .query_row(params![kind, e.fen, e.day, e.category, e.note], |r| {
+                        r.get(0)
+                    })?;
+                snapshot.execute(params![
+                    b.id,
+                    p.line,
+                    p.account,
+                    p.external_id,
+                    id,
+                    kind,
+                    e.fen,
+                    e.day,
+                    e.category,
+                    e.note
+                ])?;
+            }
+            Err(reason) => {
+                skip.execute(params![b.id, p.line, p.account, p.external_id, reason])?;
+            }
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn atomic_batch_and_exact_replay() {
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let p = Posting {
+            line: 3,
+            account: "a".into(),
+            external_id: "001".into(),
+            action: Ok(Entry {
+                income: false,
+                fen: 101,
+                day: "2024-02-29".into(),
+                category: "交通".into(),
+                note: "车费".into(),
+            }),
+        };
+        let mut b = Batch {
+            id: "first".into(),
+            revision: 0,
+            rows: vec![p.clone(), Posting { line: 4, ..p }],
+        };
+        assert!(db.post_batch(&b).unwrap_err().contains("UNIQUE"));
+        assert_eq!(db.revision().unwrap(), 0);
+        assert!(db.recent().unwrap().is_empty());
+        assert!(db.batch_rows(&b.id).unwrap().is_empty());
+        b.rows[1].action = Err("重复".into());
+        assert_eq!(db.post_batch(&b).unwrap(), Receipt::Committed);
+        drop(db);
+        let mut db = Ledger::open(&path).unwrap();
+        assert_eq!(db.batch_rows(&b.id).unwrap(), b.rows);
+        assert_eq!(db.post_batch(&b).unwrap(), Receipt::Replayed);
+        b.rows[0].action.as_mut().unwrap().fen += 1;
+        assert!(db.post_batch(&b).unwrap_err().contains("其他内容"));
+        b.id = "second".into();
+        assert!(db.post_batch(&b).unwrap_err().contains("重新预览"));
+        b.revision = 1;
+        assert!(db.post_batch(&b).unwrap_err().contains("UNIQUE"));
+        assert_eq!(db.revision().unwrap(), 1);
+        assert_eq!(db.recent().unwrap().len(), 1);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+}

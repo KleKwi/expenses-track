@@ -42,6 +42,9 @@ fn upgrade_v1(db: &mut Connection, path: &Path) -> rusqlite::Result<()> {
     tx.execute_batch(IMPORT_SCHEMA)?;
     tx.commit()
 }
+#[path = "batch.rs"]
+mod batch;
+pub use batch::{Batch, Posting, Receipt};
 pub struct Ledger(Connection);
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
