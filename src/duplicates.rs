@@ -46,7 +46,7 @@ pub fn compare<'a>(
         similar.entry(weak(e)).or_insert(Peer::Stored(id));
     }
     let mut result = Vec::with_capacity(rows.len());
-    let mut first = HashMap::new();
+    let mut first: HashMap<_, (usize, Peer<'a>, &Entry)> = HashMap::new();
     for (i, row) in rows.iter().enumerate() {
         let Outcome::Ready(e) = &row.state else {
             result.push(Decision::NotReady);
@@ -63,7 +63,7 @@ pub fn compare<'a>(
                 continue;
             }
             if let Some(&(j, peer, original)) = first.get(&key) {
-                if original != e {
+                if original != e || rows[j].event != row.event {
                     result[j] = Decision::Conflict(here);
                 }
                 result.push(if matches!(result[j], Decision::Conflict(_)) {
@@ -74,6 +74,10 @@ pub fn compare<'a>(
                 continue;
             }
             first.insert(key, (i, here, e));
+        }
+        if row.event.is_some() {
+            result.push(Decision::New);
+            continue;
         }
         result.push(match similar.get(&weak(e)) {
             Some(&peer) => Decision::Possible(peer),
@@ -99,6 +103,7 @@ mod tests {
     use Peer::*;
     fn row(line: usize, account: &str, note: &str) -> Candidate {
         Candidate {
+            event: None,
             line,
             account: account.into(),
             external_id: "01".into(),

@@ -88,6 +88,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
     Ok(data
         .iter()
         .map(|row| Candidate {
+            event: None,
             line: row.line,
             account: format!("alipay:{account}"),
             external_id: row.fields.get(9).map_or("", |id| id.trim()).into(),

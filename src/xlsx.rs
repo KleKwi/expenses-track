@@ -255,6 +255,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
         .map(|row| {
             let id = row.fields.get(8).map_or("", |s| s.trim());
             super::Candidate {
+                event: None,
                 line: row.line,
                 // The export identifies the user by mutable nickname only.
                 account: "wechat:pay".into(),

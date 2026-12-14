@@ -479,7 +479,19 @@ impl Desktop {
                                     Outcome::Ready(e) => format!(
                                         "{} {} {} {} {}",
                                         e.day,
-                                        if e.income { "收入" } else { "支出" },
+                                        match &c.event {
+                                            Some(
+                                                expenses_track::storage::ImportEvent::Transfer,
+                                            ) => "内部转账",
+                                            Some(expenses_track::storage::ImportEvent::Refund(
+                                                Some(_),
+                                            )) => "关联退款",
+                                            Some(expenses_track::storage::ImportEvent::Refund(
+                                                None,
+                                            )) => "退款",
+                                            None if e.income => "收入",
+                                            None => "支出",
+                                        },
                                         money(e.fen.into()),
                                         e.category,
                                         e.note

@@ -151,6 +151,7 @@ pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
             _ => return Err("导出记录收支无效".into()),
         };
         Ok(Candidate {
+            event: None,
             line: row.line,
             account,
             external_id,

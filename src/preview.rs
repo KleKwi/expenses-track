@@ -1,3 +1,4 @@
+use super::ImportEvent;
 use super::{Batch, Entry, Ledger, Posting, Receiver, Result, Worker};
 use crate::import::{Candidate, Decision, Original, Outcome, Peer, compare};
 use std::collections::{HashMap, HashSet};
@@ -60,7 +61,11 @@ impl Preview {
                 Some(true) => {
                     if let Outcome::Ready(e) = &i.source.state {
                         t.count += 1;
-                        if e.income {
+                        if matches!(i.source.event, Some(ImportEvent::Refund(_))) {
+                            t.expense -= i128::from(e.fen)
+                        } else if i.source.event.is_some() {
+                            continue;
+                        } else if e.income {
                             t.income += i128::from(e.fen)
                         } else {
                             t.expense += i128::from(e.fen)
@@ -90,7 +95,11 @@ impl Preview {
                 _ => return Err("无效选择".into()),
             };
             rows.push(Posting {
-                event: None,
+                event: if action.is_ok() {
+                    c.event.clone()
+                } else {
+                    None
+                },
                 line: c.line as i64,
                 account: c.account.clone(),
                 external_id: c.external_id.clone(),
@@ -124,15 +133,15 @@ impl Ledger {
             .map(|c| (c.income, c.name))
             .collect();
         let mut local = tx.prepare(
-            "SELECT e.id,kind='income',occurred_day,name,amount_fen,note,kind
-            FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE e.id=?1",
+            "SELECT e.id,e.kind='income',e.occurred_day,coalesce(c.name,''),e.amount_fen,e.note,e.kind,e.original_id,p.account,p.external_id
+            FROM entries e LEFT JOIN categories c ON c.id=e.category_id LEFT JOIN import_rows p ON p.entry_id=e.original_id WHERE e.id=?1",
         )?;
         let mut special_ids = HashSet::new();
         let mut keys = HashSet::new();
         let mut original = HashMap::new();
         let mut live = HashMap::new();
         let mut lines = HashMap::new();
-        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,category,amount_fen,note FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
+        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,category,amount_fen,note,kind,NULL,original_account,original_external_id FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
         for c in &rows {
             if let Outcome::Ready(e) = &c.state {
                 lines.insert(c.line, e);
@@ -145,10 +154,21 @@ impl Ledger {
                         q.query([&c.account, &c.external_id])?
                     };
                     if let Some(r) = cursor.next()? {
-                        if c.account == super::transfer::LOCAL
-                            && matches!(r.get::<_, String>(6)?.as_str(), "refund" | "transfer")
-                        {
-                            special_ids.insert(c.external_id.as_str());
+                        let event = match r.get::<_, String>(6)?.as_str() {
+                            "transfer" => Some(ImportEvent::Transfer),
+                            "refund" => {
+                                let local = r.get::<_, Option<String>>(7)?;
+                                let key = r.get::<_, Option<String>>(8)?.zip(r.get(9)?).filter(
+                                    |(a, id): &(String, String)| !a.is_empty() && !id.is_empty(),
+                                );
+                                Some(ImportEvent::Refund(key.or_else(|| {
+                                    local.map(|id| (super::transfer::LOCAL.into(), id))
+                                })))
+                            }
+                            _ => None,
+                        };
+                        if event != c.event {
+                            special_ids.insert(c.line);
                             continue;
                         }
                         original
@@ -185,19 +205,17 @@ impl Ledger {
             .iter()
             .zip(decisions)
             .map(|(c, d)| {
-                if c.account == super::transfer::LOCAL
-                    && special_ids.contains(c.external_id.as_str())
-                    && matches!(c.state, Outcome::Ready(_))
+if special_ids.contains(&c.line)
                 {
                     return (
                         Status::Conflict,
-                        "编号已用于退款或内部转账".to_owned(),
+                        "编号相同，但事件类型或关联原单不同".to_owned(),
                         None,
                         None,
                     );
                 }
                 let unavailable = matches!(&c.state, Outcome::Ready(e)
-                    if !categories.contains(&(e.income, e.category.clone())));
+                    if c.event!=Some(ImportEvent::Transfer) && !categories.contains(&(e.income, e.category.clone())));
                 let (status, reason, peer, selected) = match d {
                     Decision::New | Decision::Possible(_) if unavailable => (
                         Status::Review,
@@ -271,6 +289,59 @@ mod tests {
     use super::*;
     use crate::import::{ledger_v1, read_csv};
     #[test]
+    fn preview_events_keep_identity() {
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let rows = || {
+            [
+                None,
+                Some(ImportEvent::Refund(Some((
+                    super::super::transfer::LOCAL.into(),
+                    "0".into(),
+                )))),
+                Some(ImportEvent::Transfer),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, event)| Candidate {
+                event,
+                line: i + 2,
+                account: super::super::transfer::LOCAL.into(),
+                external_id: i.to_string(),
+                state: Outcome::Ready(Entry {
+                    income: false,
+                    day: "2026-10-01".into(),
+                    category: if i == 2 {
+                        String::new()
+                    } else {
+                        "餐饮".into()
+                    },
+                    fen: 100,
+                    note: String::new(),
+                }),
+            })
+            .collect::<Vec<_>>()
+        };
+        let p = db.preview(rows()).unwrap();
+        assert_eq!((p.totals().count, p.totals().expense), (3, 0));
+        db.post_batch(&p.batch().unwrap()).unwrap();
+        assert!(
+            db.preview(rows())
+                .unwrap()
+                .items
+                .iter()
+                .all(|i| i.status == Status::Existing)
+        );
+        let mut changed = rows();
+        changed[1].event = Some(ImportEvent::Refund(None));
+        assert_eq!(
+            db.preview(changed).unwrap().items[1].status,
+            Status::Conflict
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn legacy_local_ids_cannot_alias_special_events() {
         use super::super::Special;
         let path = super::super::tests::temp();
@@ -288,6 +359,7 @@ mod tests {
         ] {
             db.save_event(id, &entry, Some(&event)).unwrap();
             let row = Candidate {
+                event: None,
                 line: 2,
                 account: super::super::transfer::LOCAL.into(),
                 external_id: id.into(),
