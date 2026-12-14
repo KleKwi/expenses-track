@@ -1,4 +1,4 @@
-//! Explicit session-only access. Never serialize the key or include it in Debug.
+//! Explicit authorization. Never serialize the key or include it in Debug.
 use crate::ai::Protocol;
 use std::sync::Arc;
 #[derive(Debug, PartialEq, Eq)]
@@ -32,12 +32,37 @@ pub struct Permit {
     generation: Arc<Target>,
     purpose: Purpose,
 }
+/// The vault must bind saved secrets to the exact target, not just a model name.
+pub trait Vault {
+    fn store(&mut self, target: &Target, key: &str) -> Result<(), &'static str>;
+    fn remove(&mut self) -> Result<(), &'static str>;
+}
 impl Session {
-    pub fn enable(&mut self, target: Target, key: String) -> Result<(), &'static str> {
+    pub fn remember(
+        &mut self,
+        target: Target,
+        key: String,
+        vault: &mut impl Vault,
+    ) -> Result<(), &'static str> {
         self.clear();
+        Self::validate(&key)?;
+        vault.store(&target, &key)?;
+        self.active = Some((Arc::new(target), key));
+        Ok(())
+    }
+    pub fn forget(&mut self, vault: &mut impl Vault) -> Result<(), &'static str> {
+        self.clear();
+        vault.remove()
+    }
+    fn validate(key: &str) -> Result<(), &'static str> {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("密钥为空或包含非法字符");
         }
+        Ok(())
+    }
+    pub fn enable(&mut self, target: Target, key: String) -> Result<(), &'static str> {
+        self.clear();
+        Self::validate(&key)?;
         self.active = Some((Arc::new(target), key));
         Ok(())
     }
@@ -62,6 +87,32 @@ mod tests {
     use super::*;
     use Protocol::*;
     use Purpose::*;
+    #[test]
+    fn vault_errors_do_not_grant_or_preserve_access() {
+        struct Fake(bool);
+        impl Vault for Fake {
+            fn store(&mut self, _: &Target, _: &str) -> Result<(), &'static str> {
+                self.0.then_some(()).ok_or("保存失败")
+            }
+            fn remove(&mut self) -> Result<(), &'static str> {
+                Err("删除失败")
+            }
+        }
+        let target = || Target::new(OpenAi, "https://example.org", "model").unwrap();
+        let mut s = Session::default();
+        let mut vault = Fake(false);
+        assert_eq!(
+            s.remember(target(), "fixture".into(), &mut vault),
+            Err("保存失败")
+        );
+        assert!(s.authorize(&target(), Draft).is_none());
+        vault.0 = true;
+        s.remember(target(), "fixture".into(), &mut vault).unwrap();
+        let old = s.authorize(&target(), Draft).unwrap();
+        assert_eq!(s.forget(&mut vault), Err("删除失败"));
+        assert!(s.redeem(old, Draft).is_none());
+        assert!(s.authorize(&target(), Draft).is_none());
+    }
     #[test]
     fn session_rejects_changed_targets_and_stale_permits() {
         let target = || Target::new(OpenAi, "https://example.org", "model").unwrap();
