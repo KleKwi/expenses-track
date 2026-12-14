@@ -759,6 +759,62 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn migrate_v2_linked_refund_invariants() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../migrations/0001_init.sql"))
+            .unwrap();
+        db.execute_batch(IMPORT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO categories VALUES ('c','expense','餐饮','餐饮',1),('d','expense','交通','交通',1);
+        INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note) VALUES('a','expense',10000,'2026-11-01','c','');
+        INSERT INTO operations(operation_id,result_id) VALUES('op','a');
+        PRAGMA foreign_keys=OFF;").unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(include_str!("../migrations/0003_events.sql"))
+            .unwrap();
+        assert!(
+            !tx.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+        tx.commit().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        let refund = |id: &str, n: i64, category: &str| {
+            db.execute("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,original_id) VALUES(?1,'refund',?2,'2026-12-01',?3,'','a')",params![id,n,category])
+        };
+        refund("b", 3000, "c").unwrap();
+        assert!(refund("x", 7001, "c").is_err());
+        assert!(refund("x", 1, "d").is_err());
+        refund("f", 7000, "c").unwrap();
+        for change in [
+            "deleted_at=CURRENT_TIMESTAMP",
+            "amount_fen=9999",
+            "kind='transfer'",
+            "category_id='d'",
+        ] {
+            assert!(
+                db.execute(&format!("UPDATE entries SET {change} WHERE id='a'"), [])
+                    .is_err()
+            );
+        }
+        assert!(
+            db.execute("UPDATE entries SET amount_fen=3001 WHERE id='b'", [])
+                .is_err()
+        );
+        db.execute_batch("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP WHERE id='f'; UPDATE entries SET amount_fen=3000 WHERE id='a';
+        INSERT INTO entries(id,kind,amount_fen,occurred_day,note) VALUES('t','transfer',200,'2026-11-01','');").unwrap();
+        assert!(
+            db.execute("UPDATE entries SET deleted_at=NULL WHERE id='f'", [])
+                .is_err()
+        );
+        assert!(
+            !db.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+    }
+    #[test]
     fn migrate_import_with_verified_snapshot() {
         for collision in [false, true] {
             let dir = temp();
