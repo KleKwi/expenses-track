@@ -48,6 +48,7 @@ pub(super) struct Draft {
     error: Option<&'static str>,
     review: Option<String>,
     operation: String,
+    ai: bool,
     original: Option<Row>,
     deleting: bool,
 }
@@ -70,6 +71,7 @@ impl Desktop {
                 restore,
                 error: None,
                 review: None,
+                ai: false,
                 original: None,
                 deleting: false,
                 operation: format!(
@@ -94,6 +96,28 @@ impl Desktop {
         if self.busy || self.draft.is_some() || self.preview() {
             return;
         }
+        self.fill_entry(&row.entry, Some(row), deleting, w, cx);
+    }
+    pub(super) fn open_ai_draft(
+        &mut self,
+        entry: &Entry,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.busy || self.draft.is_some() || self.preview() {
+            return false;
+        }
+        self.fill_entry(entry, None, false, w, cx);
+        self.draft.is_some()
+    }
+    fn fill_entry(
+        &mut self,
+        row: &Entry,
+        original: Option<&Row>,
+        deleting: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut fields = Fields {
             income: row.income,
             ..Default::default()
@@ -116,7 +140,8 @@ impl Desktop {
         fields.month = Some((y, m));
         self.open_entry(w, cx);
         let d = self.draft.as_mut().unwrap();
-        d.original = Some(row.clone());
+        d.original = original.cloned();
+        d.ai = original.is_none();
         d.deleting = deleting;
         d.fields = fields;
         let amount = format!("{}.{:02}", row.fen / 100, row.fen % 100);
@@ -150,6 +175,8 @@ impl Desktop {
             "删除账单"
         } else if draft.original.is_some() {
             "编辑账单"
+        } else if draft.ai {
+            "AI 草稿 · 请核对后保存"
         } else if self.preview() {
             "记一笔 · 输入预览"
         } else {

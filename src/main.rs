@@ -989,6 +989,37 @@ mod native_ui {
         });
     }
     #[test]
+    fn ai_prefill_requires_confirmation() {
+        with_window(|worker, view, cx| {
+            let mut e=expenses_track::draft::parse(r#"{"intent":"draft","amount":"35.50","kind":"支出","day":"2026-12-12","category":"餐饮","note":"麦当劳"}"#,"2026-12-13").unwrap();
+            let open = |cx: &mut VisualTestContext| {
+                cx.update(|w, cx| view.update(cx, |s, cx| s.open_ai_draft(&e, w, cx)))
+            };
+            assert!(open(cx));
+            cx.run_until_parked();
+            click(cx, "discard");
+            assert!(open(cx));
+            cx.run_until_parked();
+            e.fen = 999;
+            assert!(!cx.update(|w, cx| view.update(cx, |s, cx| s.open_ai_draft(&e, w, cx))));
+            click(cx, "review");
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+            click(cx, "done");
+            click(cx, "nav-1");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.rows.len(), 1);
+                let r = &s.rows[0];
+                assert_eq!(r.fen, 3550);
+                assert_eq!(r.note, "麦当劳");
+                assert_eq!(r.category, "餐饮");
+                assert_eq!(r.day, "2026-12-12");
+            });
+        });
+    }
+    #[test]
     fn entry_validation_create_edit_and_delete() {
         with_window(|worker, view, cx| {
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
