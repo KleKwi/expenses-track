@@ -8,7 +8,64 @@ use gpui::{prelude::*, *};
 use gpui_widgets::TextInput;
 use std::sync::Arc;
 
+use expenses_track::{
+    Page,
+    question::{self, Metric},
+    storage::{EXPENSE, Filter, Worker},
+};
+struct Answer {
+    filter: Filter,
+    lines: Vec<String>,
+}
+fn local_answer(worker: &Worker, metric: Metric, filter: Filter) -> Result<Answer, &'static str> {
+    let mut month = filter.clone();
+    month.category = None;
+    let m = worker
+        .query(None, month)
+        .ok()
+        .and_then(|r| r.recv().ok())
+        .and_then(Result::ok)
+        .ok_or("账本读取失败")?;
+    let selected = filter.category.as_deref();
+    let rows = question::breakdown(&m, selected);
+    let mut lines = vec![format!(
+        "{} 至 {} · {} · 仅统计支出，未抵扣退款",
+        filter.start.as_deref().unwrap_or_default(),
+        filter.end.as_deref().unwrap_or_default(),
+        selected.unwrap_or("全部分类")
+    )];
+    let yuan = |v: i128| format!("¥{}.{:02}", v / 100, v % 100);
+    if rows.is_empty() {
+        lines.push("该期间暂无流水".into())
+    } else {
+        match metric {
+            Metric::Net => lines.push(format!("支出 {}", yuan(rows.iter().map(|r| r.fen).sum()))),
+            Metric::Count => lines.push(format!(
+                "消费 {} 笔",
+                rows.iter().map(|r| r.count).sum::<usize>()
+            )),
+            Metric::Rank | Metric::Share => {
+                for r in rows {
+                    let share = r
+                        .tenths
+                        .map(|n| format!("{}.{:01}%", n / 10, n % 10))
+                        .unwrap_or_else(|| "总额非正或分类有负值，暂无占比".into());
+                    lines.push(format!(
+                        "第 {} 名 · {} · {} · {}",
+                        r.rank,
+                        r.category,
+                        yuan(r.fen),
+                        share
+                    ))
+                }
+                lines.push("按整月支出排名和计算占比，四舍五入可能产生尾差".into())
+            }
+        }
+    }
+    Ok(Answer { filter, lines })
+}
 pub(super) struct Assistant {
+    answer: Option<Answer>,
     pub message: String,
     input: Entity<TextInput>,
     pub active: Option<(Target, Arc<Session>)>,
@@ -23,9 +80,11 @@ impl Assistant {
             active: None,
             running: None,
             ready: None,
+            answer: None,
         }
     }
     pub fn cancel(&mut self) {
+        self.answer = None;
         if self.running.take().is_some() {
             self.message = "已取消等待，已发送的内容无法撤回".into();
         }
@@ -53,6 +112,68 @@ impl Assistant {
             Err(e) => self.message = e.into(),
         }
     }
+    fn ask(&mut self, worker: Option<Arc<Worker>>, cx: &mut Context<Desktop>) {
+        if self.running.is_some() || self.ready.is_some() {
+            return;
+        }
+        self.answer = None;
+        let Some((t, s)) = &self.active else {
+            self.message = "请先到设置授权 AI 服务".into();
+            return;
+        };
+        let Some(worker) = worker else {
+            self.message = "账本不可用".into();
+            return;
+        };
+        let purpose = Purpose::ExpenseSummary;
+        let Some(permit) = s.authorize(t, purpose) else {
+            self.message = "授权失效".into();
+            return;
+        };
+        let s = s.clone();
+        let source = self.input.read(cx).text().to_owned();
+        let text = source.clone();
+        let id = Arc::new(());
+        let token = Arc::downgrade(&id);
+        let weak = token.clone();
+        self.running = Some(id);
+        self.message = "正在解析问题…".into();
+        let task = cx.background_executor().spawn(async move {
+            let today: String = rusqlite::Connection::open_in_memory()
+                .and_then(|db| db.query_row("SELECT date('now','localtime')", [], |r| r.get(0)))
+                .map_err(|_| "本地日期读取失败")?;
+            let prompt = question::prompt(&text, &today)?;
+            if weak.upgrade().is_none() {
+                return Err("已取消");
+            }
+            let reply = s.request(permit, purpose, &prompt)?;
+            let (metric, filter) = question::parse(&reply, &today)?;
+            local_answer(&worker, metric, filter)
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |v, cx| {
+                if token.upgrade().is_none() {
+                    return;
+                }
+                let a = &mut v.assistant;
+                a.running = None;
+                if a.input.read(cx).text() != source {
+                    a.message = "输入已变更，请重新发送".into()
+                } else {
+                    match result {
+                        Ok(answer) => {
+                            a.answer = Some(answer);
+                            a.message = "本地统计 · 未发送账本数据".into()
+                        }
+                        Err(e) => a.message = e.into(),
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
     fn send(&mut self, cx: &mut Context<Desktop>) {
         if self.running.is_some() || self.ready.is_some() {
             return;
@@ -61,6 +182,7 @@ impl Assistant {
             self.message = "请先到设置授权 AI 服务".into();
             return;
         };
+        self.answer = None;
         let Some(permit) = s.authorize(t, Purpose::Draft) else {
             self.message = "授权失效，请重新配置".into();
             return;
@@ -114,7 +236,7 @@ impl Desktop {
         let destination = a
             .active
             .as_ref()
-            .map(|(t, _)| format!("发送至 {} · {}", t.destination(), "单笔记账"))
+            .map(|(t, _)| format!("发送至 {} · {}", t.destination(), "单笔记账 / 支出问题解析"))
             .unwrap_or_else(|| "未授权 · 不会发送数据".into());
         let label = if a.running.is_some() {
             "取消等待"
@@ -130,7 +252,7 @@ impl Desktop {
             .p_6()
             .bg(rgb(theme::SURFACE))
             .rounded(px(theme::RADIUS))
-            .child("记一笔 · 例如：昨天中午在麦当劳花了35块5")
+            .child("记一笔或查支出 · 例如：上月餐饮花了多少？")
             .child(a.input.clone())
             .child(
                 div()
@@ -166,5 +288,67 @@ impl Desktop {
                         cx.notify()
                     })),
             )
+            .when(a.running.is_none() && a.ready.is_none(), |p| {
+                p.child(
+                    div()
+                        .id("ai-ask")
+                        .debug_selector(|| "ai-ask".into())
+                        .cursor_pointer()
+                        .child("授权发送问题并在本地查支出")
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.assistant.ask(v.worker.clone(), cx);
+                            cx.notify()
+                        })),
+                )
+            })
+            .when_some(a.answer.as_ref(), |p, answer| {
+                p.child(
+                    div()
+                        .id("answer")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children(
+                            answer
+                                .lines
+                                .iter()
+                                .map(|s| div().flex_none().child(s.clone())),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("ai-details")
+                        .debug_selector(|| "ai-details".into())
+                        .cursor_pointer()
+                        .child("查看最新账单明细")
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if v.busy || v.worker.is_none() {
+                                return;
+                            }
+                            let Some(answer) = v.assistant.answer.take() else {
+                                return;
+                            };
+                            v.applied = answer.filter;
+                            v.filters = crate::Filters::new(cx);
+                            v.filters.kind = 1;
+                            v.filters.category = EXPENSE
+                                .iter()
+                                .position(|&name| Some(name) == v.applied.category.as_deref())
+                                .map_or(0, |i| i + 1);
+                            v.filters.dates = [&v.applied.start, &v.applied.end].map(|s| {
+                                let mut parts = s.as_ref()?.split('-');
+                                Some((
+                                    parts.next()?.parse().ok()?,
+                                    parts.next()?.parse().ok()?,
+                                    parts.next()?.parse().ok()?,
+                                ))
+                            });
+                            v.rows.clear();
+                            v.page = Page::Ledger;
+                            v.request(None, cx)
+                        })),
+                )
+            })
     }
 }

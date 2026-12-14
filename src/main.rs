@@ -776,6 +776,10 @@ mod native_ui {
                 assert!(s.assistant.message.contains("设置"));
                 s.assistant.simulate_cancel(cx);
             });
+            click(cx, "ai-ask");
+            view.read_with(cx, |s, _| {
+                assert!(s.assistant.message.contains("设置"));
+            });
             assert_eq!(
                 worker.request(None).unwrap().recv().unwrap().unwrap().count,
                 0
