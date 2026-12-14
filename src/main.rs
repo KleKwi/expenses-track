@@ -1298,6 +1298,36 @@ mod native_ui {
         });
     }
     #[test]
+    fn pending_import_allows_filter_input_and_ignores_late_picker() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-3");
+            click(cx, "pick-import");
+            assert!(cx.did_prompt_for_paths());
+            click(cx, "nav-1");
+            click(cx, "keyword");
+            cx.simulate_input("早餐");
+            click(cx, "action-0");
+            view.read_with(cx, |s, _| assert_eq!(s.applied.keyword, "早餐"));
+            click(cx, "nav-3");
+            click(cx, "cancel-preview");
+            assert!(cx.debug_bounds("pick-import").is_some());
+            cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert!(s.import_page.preview.is_none());
+                assert_eq!(s.import_page.message, "已取消预览，未写入账本。");
+            });
+            click(cx, "pick-import");
+            cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("review-import").is_some());
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+        });
+    }
+    #[test]
     fn import_selection_cancel_and_commit() {
         with_window(|worker, view, cx| {
             click(cx, "nav-3");
