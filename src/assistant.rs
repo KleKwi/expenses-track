@@ -170,7 +170,12 @@ impl Assistant {
             Err(e) => self.message = e.into(),
         }
     }
-    fn ask(&mut self, worker: Option<Arc<Worker>>, cx: &mut Context<Desktop>) {
+    fn ask(
+        &mut self,
+        catalog: expenses_track::storage::Catalog,
+        worker: Option<Arc<Worker>>,
+        cx: &mut Context<Desktop>,
+    ) {
         if self.running.is_some() || self.ready.is_some() {
             return;
         }
@@ -200,12 +205,12 @@ impl Assistant {
             let today: String = rusqlite::Connection::open_in_memory()
                 .and_then(|db| db.query_row("SELECT date('now','localtime')", [], |r| r.get(0)))
                 .map_err(|_| "本地日期读取失败")?;
-            let prompt = question::prompt(&text, &today)?;
+            let prompt = question::prompt_catalog(&text, &today, &catalog)?;
             if weak.upgrade().is_none() {
                 return Err("已取消");
             }
             let reply = s.request(permit, purpose, &prompt)?;
-            let (metric, filter) = question::parse(&reply, &today)?;
+            let (metric, filter) = question::parse_catalog(&reply, &today, &catalog)?;
             local_answer(&worker, metric, filter)
         });
         cx.spawn(async move |view, cx| {
@@ -222,7 +227,7 @@ impl Assistant {
                     match result {
                         Ok(answer) => {
                             a.answer = Some(answer);
-                            a.message = "本地统计 · 未发送账本数据".into()
+                            a.message = "本地统计 · 未发送流水或统计结果".into()
                         }
                         Err(e) => a.message = e.into(),
                     }
@@ -232,7 +237,7 @@ impl Assistant {
         })
         .detach();
     }
-    fn send(&mut self, cx: &mut Context<Desktop>) {
+    fn send(&mut self, catalog: expenses_track::storage::Catalog, cx: &mut Context<Desktop>) {
         if self.running.is_some() || self.ready.is_some() {
             return;
         }
@@ -258,12 +263,12 @@ impl Assistant {
             let today: String = rusqlite::Connection::open_in_memory()
                 .and_then(|db| db.query_row("SELECT date('now','localtime')", [], |r| r.get(0)))
                 .map_err(|_| "本地日期读取失败")?;
-            let prompt = draft::prompt(&text, &today)?;
+            let prompt = draft::prompt_catalog(&text, &today, &catalog)?;
             if weak.upgrade().is_none() {
                 return Err("已取消");
             }
             let reply = s.request(permit, Purpose::Draft, &prompt)?;
-            draft::parse(&reply, &today)
+            draft::parse_catalog(&reply, &today, &catalog)
         });
 
         cx.spawn(async move |view, cx| {
@@ -318,7 +323,7 @@ impl Desktop {
                     .text_color(rgb(theme::MUTED))
                     .child(destination),
             )
-            .child("仅发送本次输入、本地日期、分类选项及解析说明。确认保存前不写入账本。")
+            .child("仅发送本次输入、本地日期、分类名称（问答含停用支出分类）及解析说明。确认保存前不写入账本。")
             .child(
                 div()
                     .id("ai-action")
@@ -342,7 +347,7 @@ impl Desktop {
                             }
                         } else {
                             if !v.busy {
-                                v.assistant.send(cx)
+                                v.assistant.send(v.catalog.clone(),cx)
                             }
                         }
                         cx.notify()
@@ -357,7 +362,7 @@ impl Desktop {
                         .child("授权发送问题并在本地查支出")
                         .on_click(cx.listener(|v, _, _, cx| {
                             if !v.busy {
-                                v.assistant.ask(v.worker.clone(), cx);
+                                v.assistant.ask(v.catalog.clone(),v.worker.clone(), cx);
                             }
                             cx.notify()
                         })),
