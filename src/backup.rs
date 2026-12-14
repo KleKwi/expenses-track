@@ -18,13 +18,16 @@ fn validate(db: &Connection) -> rusqlite::Result<Snapshot> {
     expected.execute_batch(include_str!("../migrations/0001_init.sql"))?;
     expected.execute_batch(IMPORT_SCHEMA)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version == 3 {
+    if version >= 3 {
         expected.execute_batch(super::EVENT_SCHEMA)?;
+    }
+    if version == 4 {
+        expected.execute_batch(super::IMPORT_EVENTS)?;
     }
     expected.execute_batch(META)?;
     let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
     if number("PRAGMA application_id")? != 1163415635
-        || !matches!(version, 2 | 3)
+        || !matches!(version, 2..=4)
         || schema(db)? != schema(&expected)?
         || db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
         || db.prepare("PRAGMA foreign_key_check")?.exists([])?
@@ -126,16 +129,20 @@ impl Ledger {
         if validate(&stage).as_ref().ok() != Some(confirmed) {
             return Err("临时账本校验失败".into());
         }
-        if stage
+        let v = stage
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-            .map_err(|e| e.to_string())?
-            == 2
-        {
+            .map_err(|e| e.to_string())?;
+        if v < 4 {
             stage
                 .execute_batch("PRAGMA foreign_keys=OFF")
                 .map_err(|e| e.to_string())?;
+            if v == 2 {
+                stage
+                    .execute_batch(super::EVENT_SCHEMA)
+                    .map_err(|e| format!("暂存备份升级失败：{e}"))?;
+            }
             stage
-                .execute_batch(super::EVENT_SCHEMA)
+                .execute_batch(super::IMPORT_EVENTS)
                 .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             if validate(&stage).as_ref().ok() != Some(confirmed) {
                 return Err("升级后的备份校验失败".into());

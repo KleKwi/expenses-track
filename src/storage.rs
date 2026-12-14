@@ -16,6 +16,7 @@ pub const INCOME: &[&str] = &["工资", "其他", "未分类"];
 
 const IMPORT_SCHEMA: &str = include_str!("../migrations/0002_import.sql");
 const EVENT_SCHEMA: &str = include_str!("../migrations/0003_events.sql");
+const IMPORT_EVENTS: &str = include_str!("../migrations/0004_import_events.sql");
 fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<()> {
     let token: String = db.query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))?;
     let copy = path.with_extension(format!("pre-v3-{token}.sqlite"));
@@ -44,8 +45,11 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     // Do not drop unknown columns, indexes or triggers when rebuilding entries.
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(include_str!("../migrations/0001_init.sql"))?;
-    if version == 2 {
+    if version >= 2 {
         expected.execute_batch(IMPORT_SCHEMA)?;
+    }
+    if version >= 3 {
+        expected.execute_batch(EVENT_SCHEMA)?;
     }
     if backup::schema(&tx)? != backup::schema(&expected)? {
         return Err(rusqlite::Error::InvalidQuery);
@@ -53,7 +57,10 @@ fn upgrade(db: &mut Connection, path: &Path, version: i64) -> rusqlite::Result<(
     if version == 1 {
         tx.execute_batch(IMPORT_SCHEMA)?;
     }
-    tx.execute_batch(EVENT_SCHEMA)?;
+    if version < 3 {
+        tx.execute_batch(EVENT_SCHEMA)?;
+    }
+    tx.execute_batch(IMPORT_EVENTS)?;
     if tx.prepare("PRAGMA foreign_key_check")?.exists([])?
         || tx.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
     {
@@ -104,17 +111,18 @@ impl Ledger {
             }
             tx.execute_batch(IMPORT_SCHEMA)?;
             tx.execute_batch(EVENT_SCHEMA)?;
+            tx.execute_batch(IMPORT_EVENTS)?;
             tx.commit()?;
         }
         let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
         if number("PRAGMA application_id")? != 1163415635
-            || !matches!(number("PRAGMA user_version")?, 1..=3)
+            || !matches!(number("PRAGMA user_version")?, 1..=4)
             || number("SELECT revision FROM ledger_meta WHERE singleton=1 AND currency='CNY'")? < 0
         {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let version = number("PRAGMA user_version")?;
-        if version < 3 {
+        if version < 4 {
             upgrade(&mut db, path, version)?;
         }
         let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
@@ -872,6 +880,36 @@ mod tests {
         std::fs::remove_file(p).unwrap();
     }
     #[test]
+    fn upgrade_v3_preserves_receipts_and_event_identity() {
+        let path = temp();
+        let db = Connection::open(&path).unwrap();
+        for sql in [
+            include_str!("../migrations/0001_init.sql"),
+            IMPORT_SCHEMA,
+            EVENT_SCHEMA,
+        ] {
+            db.execute_batch(sql).unwrap();
+        }
+        db.execute_batch("INSERT INTO import_batches(id,template,base_revision) VALUES('b','ledger-v1',0);INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES('b',1,'a','x','跳过');").unwrap();
+        drop(db);
+        let db = Ledger::open(&path).unwrap();
+        assert_eq!(db.batch_rows("b").unwrap()[0].action, Err("跳过".into()));
+        assert_eq!(
+            db.0.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            4
+        );
+        assert!(
+            db.0.execute(
+                "UPDATE import_rows SET original_account='a',original_external_id='x'",
+                []
+            )
+            .is_err()
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn migrate_v2_linked_refund_invariants() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("../migrations/0001_init.sql"))
@@ -950,7 +988,7 @@ mod tests {
                 .map(|e| e.path())
                 .find(|p| p.extension().unwrap() == "sqlite")
                 .unwrap();
-            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 3 })] {
+            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 4 })] {
                 let db =
                     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 assert_eq!(
@@ -969,7 +1007,7 @@ mod tests {
                         .unwrap()
                         .exists([])
                         .unwrap(),
-                    version == 3
+                    version >= 2
                 );
             }
             std::fs::remove_dir_all(dir).unwrap();
