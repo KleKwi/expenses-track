@@ -109,6 +109,13 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn switch_page(&mut self, page: Page) {
+        if self.page != page {
+            self.assistant.cancel();
+            self.settings.reset();
+            self.page = page;
+        }
+    }
     fn preview(&self) -> bool {
         self.probe || self.input.is_some()
     }
@@ -687,13 +694,7 @@ impl Render for Desktop {
                         if this.busy {
                             return;
                         }
-                        if this.page != page {
-                            this.assistant.cancel();
-                        }
-                        if this.page != page {
-                            this.settings.reset();
-                        }
-                        this.page = page;
+                        this.switch_page(page);
                         if !this.preview() && matches!(page, Page::Overview | Page::Ledger) {
                             this.request(None, cx);
                         }
@@ -1504,9 +1505,15 @@ mod native_ui {
             let close = |cx: &mut gpui::VisualTestContext| {
                 cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx)))
             };
+            click(cx, "nav-4");
+            click(cx, "data-panel");
+            assert!(cx.debug_bounds("data-open").is_some());
             assert!(!close(cx));
             cx.run_until_parked();
             click(cx, "resume-preview");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.settings.message, "个人账本 · 人民币（CNY）")
+            });
             view.read_with(cx, |s, _| {
                 assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 1)
             });

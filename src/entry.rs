@@ -170,7 +170,7 @@ impl Desktop {
         }
         // 结果未知时允许按提示重启核对，不能退回编辑或另发一笔。
         if self.draft.is_none() && self.worker.is_some() && self.import_page.preview.is_some() {
-            self.page = super::Page::Import;
+            self.switch_page(super::Page::Import);
             self.confirm_preview_close();
             cx.notify();
             return false;
