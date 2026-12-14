@@ -180,6 +180,8 @@ pub(super) struct Assistant {
     pub message: String,
     input: Entity<TextInput>,
     pub active: Option<(Target, Arc<Session>)>,
+    #[cfg(test)]
+    pub mock_interpretation: Option<fn(&str) -> Result<String, &'static str>>,
     running: Option<Arc<()>>,
     ready: Option<(String, Entry)>,
 }
@@ -189,6 +191,8 @@ impl Assistant {
             input: cx.new(input::ime_input),
             message: "请先在设置中配置并授权 AI 服务，也可以直接手填。".into(),
             active: None,
+            #[cfg(test)]
+            mock_interpretation: None,
             running: None,
             ready: None,
             answer: None,
@@ -292,10 +296,17 @@ impl Assistant {
         let weak = Arc::downgrade(&id);
         self.running = Some(id);
         let response_token = weak.clone();
+        #[cfg(test)]
+        let mock = self.mock_interpretation;
         self.message = "正在解读，本地统计仍可查看".into();
         let task = cx.background_executor().spawn(async move {
             if weak.strong_count() == 0 {
                 return Err("已取消");
+            }
+            #[cfg(test)]
+            if let Some(send) = mock {
+                session.redeem(permit, purpose).ok_or("授权失效")?;
+                return send(&prompt);
             }
             session.request(permit, purpose, &prompt)
         });
@@ -547,7 +558,7 @@ impl Desktop {
                                 .map(|s| div().flex_none().child(s.clone())),
                         ),
                 )
-                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(div().id("ai-interpret").cursor_pointer().child("单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy{v.assistant.interpret(cx);cx.notify();}}))))
+                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(div().id("ai-interpret").debug_selector(||"ai-interpret".into()).cursor_pointer().child("单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy{v.assistant.interpret(cx);cx.notify();}}))))
                 .child(
                     div()
                         .id("ai-details")

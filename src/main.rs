@@ -897,6 +897,76 @@ mod native_ui {
         });
     }
     #[test]
+    fn interpretation_requires_click_and_preserves_details() {
+        use expenses_track::{
+            ai::Protocol,
+            authorization::{Session, Target},
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        with_window(|worker, view, cx| {
+            click(cx, "nav-2");
+            worker
+                .request(Some(Change::Create(
+                    "private-id".into(),
+                    Entry {
+                        income: false,
+                        fen: 1299,
+                        category: "餐饮".into(),
+                        day: "2026-01-10".into(),
+                        note: "private-note".into(),
+                    },
+                )))
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap();
+            view.update(cx, |s, cx| {
+                s.assistant.simulate_answer(worker);
+                cx.notify()
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("ai-interpret").is_none());
+            view.update(cx, |s, cx| {
+                let t = Target::new(Protocol::OpenAi, "https://example.invalid", "test").unwrap();
+                let mut session = Session::default();
+                session.enable(t.clone(), "test-only".into()).unwrap();
+                s.assistant.active = Some((t, Arc::new(session)));
+                s.assistant.mock_interpretation = Some(|prompt| {
+                    assert!(
+                        prompt.contains("12.99")
+                            && prompt.contains("餐饮")
+                            && !prompt.contains("private-")
+                            && !prompt.contains("test-only")
+                    );
+                    match CALLS.fetch_add(1, Ordering::SeqCst) {
+                        0 => Err("offline"),
+                        1 => Ok("1 金额999".into()),
+                        _ => Ok("1".into()),
+                    }
+                });
+                cx.notify()
+            });
+            cx.run_until_parked();
+            assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+            for (i, hint) in ["保留本地", "保留本地", "12.99"].into_iter().enumerate() {
+                click(cx, "ai-interpret");
+                assert_eq!(CALLS.load(Ordering::SeqCst), i + 1);
+                view.read_with(cx, |s, _| {
+                    assert!(
+                        s.assistant.message.contains(hint) && !s.assistant.message.contains("999")
+                    )
+                });
+            }
+            click(cx, "ai-details");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.page, Page::Ledger);
+                assert_eq!(s.rows.len(), 1);
+                assert_eq!(s.rows[0].fen, 1299)
+            });
+        });
+    }
+    #[test]
     fn answer_revision_guards_details() {
         with_window(|worker, view, cx| {
             click(cx, "nav-2");
