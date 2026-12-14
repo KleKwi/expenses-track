@@ -70,7 +70,6 @@ impl Fields {
     }
 }
 pub(super) struct Draft {
-    _navigation: Subscription,
     amount: Entity<TextInput>,
     note: Entity<TextInput>,
     fields: Fields,
@@ -98,49 +97,51 @@ impl Draft {
     }
 }
 impl Desktop {
+    // Register before the first modal installs its persistent Tab interceptor.
+    pub(super) fn entry_navigation(cx: &mut Context<Self>) -> Subscription {
+        let owner = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, w, cx| {
+            let mods = &event.keystroke.modifiers;
+            if event.keystroke.key != "tab"
+                || mods.control
+                || mods.alt
+                || mods.platform
+                || mods.function
+            {
+                return;
+            }
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            let s = owner.read(cx);
+            let Some(d) = s.draft.as_ref() else {
+                return;
+            };
+            if s.busy || d.review.is_some() || d.fields.menu.is_some() {
+                return;
+            }
+            let (from, to) = if mods.shift {
+                (&d.note, &d.amount)
+            } else {
+                (&d.amount, &d.note)
+            };
+            if from.focus_handle(cx).is_focused(w) {
+                let target = to.focus_handle(cx).downgrade();
+                w.defer(cx, move |w, cx| {
+                    if let Some(t) = target.upgrade() {
+                        w.focus(&t, cx);
+                    }
+                });
+                cx.stop_propagation();
+            }
+        })
+    }
     pub(super) fn open_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.is_none() {
             let amount = cx.new(ime_input);
             let restore = window.focused(cx);
             window.focus(&amount.focus_handle(cx), cx);
-            let owner = cx.weak_entity();
-            let navigation = cx.intercept_keystrokes(move |event, w, cx| {
-                let mods = &event.keystroke.modifiers;
-                if event.keystroke.key != "tab"
-                    || mods.control
-                    || mods.alt
-                    || mods.platform
-                    || mods.function
-                {
-                    return;
-                }
-                let Some(owner) = owner.upgrade() else {
-                    return;
-                };
-                let s = owner.read(cx);
-                let Some(d) = s.draft.as_ref() else {
-                    return;
-                };
-                if s.busy || d.review.is_some() || d.fields.menu.is_some() {
-                    return;
-                }
-                let (from, to) = if mods.shift {
-                    (&d.note, &d.amount)
-                } else {
-                    (&d.amount, &d.note)
-                };
-                if from.focus_handle(cx).is_focused(w) {
-                    let target = to.focus_handle(cx).downgrade();
-                    w.defer(cx, move |w, cx| {
-                        if let Some(t) = target.upgrade() {
-                            w.focus(&t, cx);
-                        }
-                    });
-                    cx.stop_propagation();
-                }
-            });
             self.draft = Some(Draft {
-                _navigation: navigation,
                 amount,
                 note: cx.new(ime_input),
                 fields: Fields::from_catalog(&self.catalog, None),

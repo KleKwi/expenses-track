@@ -73,6 +73,7 @@ struct Desktop {
     busy: bool,
     uncertain: bool,
     status: String,
+    _entry_navigation: gpui::Subscription,
     draft: Option<entry::Draft>,
     probe: bool,
     input: Option<Entity<input_probe::InputProbe>>,
@@ -861,6 +862,7 @@ mod native_ui {
                     busy: false,
                     uncertain: false,
                     status: String::new(),
+                    _entry_navigation: Desktop::entry_navigation(cx),
                     draft: None,
                     settings: settings::Settings::new(cx),
                     assistant: assistant::Assistant::new(cx),
@@ -1654,6 +1656,22 @@ mod native_ui {
             assert_eq!(saved.len(), 1);
             assert_eq!(saved[0].fen, 1299);
             assert_eq!(saved[0].note, "早餐");
+            click(cx, "new-entry");
+            for (key, note) in [("tab", true), ("shift-tab", false)] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                cx.update(|w, cx| {
+                    assert!(
+                        view.read(cx)
+                            .draft
+                            .as_ref()
+                            .unwrap()
+                            .field_focused(w, cx, note)
+                    )
+                });
+            }
+            click(cx, "discard");
+            assert_eq!(rows().len(), 1);
         });
     }
     #[test]
@@ -1788,7 +1806,8 @@ fn main() {
                             "账本不可用，请检查 EXPENSES_DATA_DIR 或 LOCALAPPDATA 是否为有效绝对路径"
                         }
                         .into(),
-                        draft: None,
+                        _entry_navigation: Desktop::entry_navigation(cx),
+                    draft: None,
                         settings:settings::Settings::new(cx),assistant:assistant::Assistant::new(cx),import_page:Default::default(),
                         input: std::env::args_os()
                             .any(|a| a == "--probe-input")
