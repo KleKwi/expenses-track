@@ -45,6 +45,7 @@ struct Filters {
     menu: Option<usize>,
     category: usize,
     kind: usize,
+    source: usize,
 }
 impl Filters {
     fn new(cx: &mut Context<Desktop>) -> Self {
@@ -55,6 +56,7 @@ impl Filters {
             menu: None,
             category: 0,
             kind: 0,
+            source: 0,
         }
     }
 }
@@ -444,26 +446,41 @@ impl Desktop {
                 f.kind,
             ),
             (3, cats.clone(), f.category),
+            (
+                4,
+                vec!["全部来源".into(), "非导入".into(), "文件导入".into()],
+                f.source,
+            ),
         ] {
-            let select = Select::new(if i == 2 { "kind" } else { "category" }, labels, index)
-                .open(f.menu == Some(i))
-                .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
-                    if *b {
-                        s.filters.menu = Some(i)
-                    } else if s.filters.menu == Some(i) {
-                        s.filters.menu = None
-                    }
-                    cx.notify()
-                }))
-                .on_select(cx.listener(move |s, n: &usize, _, cx| {
-                    if i == 2 {
-                        s.filters.kind = *n
-                    } else {
-                        s.filters.category = *n
-                    }
-                    s.filters.menu = None;
-                    cx.notify()
-                }));
+            let select = Select::new(
+                match i {
+                    2 => "kind",
+                    3 => "category",
+                    _ => "source",
+                },
+                labels,
+                index,
+            )
+            .open(f.menu == Some(i))
+            .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
+                if *b {
+                    s.filters.menu = Some(i)
+                } else if s.filters.menu == Some(i) {
+                    s.filters.menu = None
+                }
+                cx.notify()
+            }))
+            .on_select(cx.listener(move |s, n: &usize, _, cx| {
+                if i == 2 {
+                    s.filters.kind = *n
+                } else if i == 4 {
+                    s.filters.source = *n
+                } else {
+                    s.filters.category = *n
+                }
+                s.filters.menu = None;
+                cx.notify()
+            }));
             bar = bar.child(
                 div()
                     .w(px(125.))
@@ -523,6 +540,11 @@ impl Desktop {
                                         category: (f.category != 0)
                                             .then(|| cats[f.category].to_owned()),
                                         keyword: f.keyword.read(cx).text().trim().to_owned(),
+                                        imported: match f.source {
+                                            1 => Some(false),
+                                            2 => Some(true),
+                                            _ => None,
+                                        },
                                         page: 0,
                                     };
                                 }
@@ -1401,6 +1423,21 @@ mod native_ui {
             view.read_with(cx, |s, _| {
                 assert!(s.import_page.message.contains("已入账 1 笔"))
             });
+            click(cx, "nav-1");
+            for (source, count) in [(1, 0), (2, 1)] {
+                view.update(cx, |s, cx| {
+                    s.filters.source = source;
+                    cx.notify()
+                });
+                click(cx, "action-0");
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.applied.imported, Some(source == 2));
+                    assert_eq!(s.rows.len(), count)
+                });
+            }
+            click(cx, "action-1");
+            view.read_with(cx, |s, _| assert_eq!(s.applied.imported, None));
+            click(cx, "nav-3");
             let FilePreview::Previous {
                 id,
                 details,

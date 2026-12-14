@@ -85,7 +85,9 @@ impl Ledger {
                 "SELECT 1 {FILTER_BASE} AND kind IN ('refund','transfer') LIMIT 1"
             ))
             .map_err(sql_error)?
-            .exists(params![start, end, f.income, f.category, f.keyword])
+            .exists(params![
+                start, end, f.income, f.category, f.keyword, f.imported
+            ])
             .map_err(sql_error)?;
         let mut q = tx
             .prepare(&format!(
@@ -98,48 +100,51 @@ impl Ledger {
             ))
             .map_err(sql_error)?;
         let rows = q
-            .query_map(params![start, end, f.income, f.category, f.keyword], |r| {
-                let id: String = r.get(0)?;
-                let account = r.get::<_, Option<String>>(6)?.unwrap_or_default();
-                let external = r.get::<_, Option<String>>(7)?.unwrap_or_default();
-                let (source, account, external) =
-                    if account.is_empty() || external.is_empty() || account == LOCAL {
-                        ("local", String::new(), id)
-                    } else {
-                        ("source", account, external)
+            .query_map(
+                params![start, end, f.income, f.category, f.keyword, f.imported],
+                |r| {
+                    let id: String = r.get(0)?;
+                    let account = r.get::<_, Option<String>>(6)?.unwrap_or_default();
+                    let external = r.get::<_, Option<String>>(7)?.unwrap_or_default();
+                    let (source, account, external) =
+                        if account.is_empty() || external.is_empty() || account == LOCAL {
+                            ("local", String::new(), id)
+                        } else {
+                            ("source", account, external)
+                        };
+                    let fen: i64 = r.get(3)?;
+                    let parent = r.get::<_, Option<String>>(8)?;
+                    let pa = r.get::<_, Option<String>>(9)?.unwrap_or_default();
+                    let pi = r.get::<_, Option<String>>(10)?.unwrap_or_default();
+                    let (ps, pa, pi) = match parent {
+                        None => ("", String::new(), String::new()),
+                        Some(id) if pa.is_empty() || pi.is_empty() || pa == LOCAL => {
+                            ("local", String::new(), id)
+                        }
+                        Some(_) => ("source", pa, pi),
                     };
-                let fen: i64 = r.get(3)?;
-                let parent = r.get::<_, Option<String>>(8)?;
-                let pa = r.get::<_, Option<String>>(9)?.unwrap_or_default();
-                let pi = r.get::<_, Option<String>>(10)?.unwrap_or_default();
-                let (ps, pa, pi) = match parent {
-                    None => ("", String::new(), String::new()),
-                    Some(id) if pa.is_empty() || pi.is_empty() || pa == LOCAL => {
-                        ("local", String::new(), id)
-                    }
-                    Some(_) => ("source", pa, pi),
-                };
-                Ok([
-                    source.to_owned(),
-                    text(&account),
-                    text(&external),
-                    r.get(1)?,
-                    match r.get::<_, String>(2)?.as_str() {
-                        "income" => "收入",
-                        "expense" => "支出",
-                        "refund" => "退款",
-                        "transfer" => "内部转账",
-                        _ => return Err(rusqlite::Error::InvalidQuery),
-                    }
-                    .to_owned(),
-                    format!("{}.{:02}", fen / 100, fen % 100),
-                    text(&r.get::<_, String>(4)?),
-                    text(&r.get::<_, String>(5)?),
-                    ps.to_owned(),
-                    text(&pa),
-                    text(&pi),
-                ])
-            })
+                    Ok([
+                        source.to_owned(),
+                        text(&account),
+                        text(&external),
+                        r.get(1)?,
+                        match r.get::<_, String>(2)?.as_str() {
+                            "income" => "收入",
+                            "expense" => "支出",
+                            "refund" => "退款",
+                            "transfer" => "内部转账",
+                            _ => return Err(rusqlite::Error::InvalidQuery),
+                        }
+                        .to_owned(),
+                        format!("{}.{:02}", fen / 100, fen % 100),
+                        text(&r.get::<_, String>(4)?),
+                        text(&r.get::<_, String>(5)?),
+                        ps.to_owned(),
+                        text(&pa),
+                        text(&pi),
+                    ])
+                },
+            )
             .map_err(sql_error)?;
         let mut csv = csv::WriterBuilder::new()
             .terminator(csv::Terminator::CRLF)

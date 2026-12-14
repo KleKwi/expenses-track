@@ -321,7 +321,8 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
             f.end.as_deref().unwrap_or("9999-12-31"),
             f.income,
             f.category,
-            f.keyword
+            f.keyword,
+            f.imported
         ];
         {
             let mut totals = tx.prepare(&format!(
@@ -386,7 +387,7 @@ fn event_fields<'a>(
 const FILTER_BASE: &str =
     "FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
 AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (?3=1 AND kind='income') OR (?3=0 AND kind IN ('expense','refund')))
-AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
+AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0 AND (?6 IS NULL OR (e.origin='import')=?6)";
 const PAGE_SIZE: usize = 30;
 #[derive(Clone, Default)]
 pub struct Filter {
@@ -396,6 +397,7 @@ pub struct Filter {
     pub income: Option<bool>,
     pub category: Option<String>,
     pub keyword: String,
+    pub imported: Option<bool>,
     pub page: usize,
 }
 #[derive(Default, Debug)]
