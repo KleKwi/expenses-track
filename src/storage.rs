@@ -14,6 +14,34 @@ pub const EXPENSE: &[&str] = &[
 ];
 pub const INCOME: &[&str] = &["工资", "其他", "未分类"];
 
+const IMPORT_SCHEMA: &str = include_str!("../migrations/0002_import.sql");
+fn upgrade_v1(db: &mut Connection, path: &Path) -> rusqlite::Result<()> {
+    let token: String = db.query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))?;
+    let copy = path.with_extension(format!("pre-v2-{token}.sqlite"));
+    std::fs::File::create_new(&copy)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    db.backup("main", &copy, None::<fn(rusqlite::backup::Progress)>)?;
+    let check = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let revision: i64 = check.query_row(
+        "SELECT revision FROM ledger_meta WHERE singleton=1",
+        [],
+        |r| r.get(0),
+    )?;
+    if check.query_row("PRAGMA integrity_check",[],|r|r.get::<_,String>(0))?!="ok"||check.prepare("PRAGMA foreign_key_check")?.exists([])?||!check.query_row("SELECT application_id=1163415635 AND user_version=1 FROM pragma_application_id,pragma_user_version",[],|r|r.get::<_,bool>(0))?{return Err(rusqlite::Error::InvalidQuery)}
+    drop(check);
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if tx.query_row(
+        "SELECT revision FROM ledger_meta WHERE singleton=1",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? != revision
+        || tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? != 1
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    tx.execute_batch(IMPORT_SCHEMA)?;
+    tx.commit()
+}
 pub struct Ledger(Connection);
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
@@ -36,14 +64,18 @@ impl Ledger {
                     tx.execute("INSERT INTO categories(id,direction,name,normalized_name) VALUES(lower(hex(randomblob(16))),?1,?2,?2)",params![kind,name])?;
                 }
             }
+            tx.execute_batch(IMPORT_SCHEMA)?;
             tx.commit()?;
         }
         let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
         if number("PRAGMA application_id")? != 1163415635
-            || number("PRAGMA user_version")? != 1
+            || !matches!(number("PRAGMA user_version")?, 1 | 2)
             || number("SELECT revision FROM ledger_meta WHERE singleton=1 AND currency='CNY'")? < 0
         {
             return Err(rusqlite::Error::InvalidQuery);
+        }
+        if number("PRAGMA user_version")? == 1 {
+            upgrade_v1(&mut db, path)?;
         }
         let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         if mode != "wal" {
@@ -579,6 +611,54 @@ mod tests {
         );
         w.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn migrate_import_with_verified_snapshot() {
+        for collision in [false, true] {
+            let dir = temp();
+            std::fs::create_dir(&dir).unwrap();
+            let p = dir.join("ledger.db");
+            let db = Connection::open(&p).unwrap();
+            db.execute_batch(include_str!("../migrations/0001_init.sql"))
+                .unwrap();
+            db.execute_batch("UPDATE ledger_meta SET revision=7;INSERT INTO categories VALUES('c','income','工资','工资',1);INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note) VALUES('a','income',123,'2024-01-01','c','test')").unwrap();
+            if collision {
+                db.execute_batch("CREATE TABLE import_rows(x)").unwrap();
+            }
+            drop(db);
+            let opened = Ledger::open(&p);
+            assert_eq!(opened.is_err(), collision);
+            drop(opened);
+            let copy = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().unwrap() == "sqlite")
+                .unwrap();
+            for (path, version) in [(copy, 1), (p, if collision { 1 } else { 2 })] {
+                let db =
+                    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                assert_eq!(
+                    db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
+                        .unwrap(),
+                    version
+                );
+                assert_eq!(
+                    db.query_row("SELECT amount_fen FROM entries WHERE id='a'", [], |r| r
+                        .get::<_, i64>(0))
+                        .unwrap(),
+                    123
+                );
+                assert_eq!(
+                    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='import_batches'")
+                        .unwrap()
+                        .exists([])
+                        .unwrap(),
+                    version == 2
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
     #[test]
     fn init_and_reopen() {
