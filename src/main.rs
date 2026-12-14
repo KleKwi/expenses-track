@@ -266,7 +266,7 @@ impl Desktop {
         }
         let (start, end) = m.range.clone().unwrap();
         panel = panel.child(
-            div().flex().gap_4().children(
+            div().flex().flex_wrap().gap_4().children(
                 [
                     ("收入", m.income, 2),
                     ("净支出", m.expense, 1),
@@ -274,19 +274,27 @@ impl Desktop {
                 ]
                 .into_iter()
                 .map(|(label, v, kind)| {
+                    let amount = yuan(v);
                     let a = start.clone();
                     let b = end.clone();
                     div()
                         .id(("metric", kind))
                         .debug_selector(move || format!("metric-{kind}"))
                         .flex_1()
+                        .min_w(px(48. + 13. * amount.chars().count() as f32))
                         .cursor_pointer()
                         .rounded(px(theme::RADIUS))
                         .p_4()
                         .bg(rgb(theme::SURFACE))
                         .hover(|s| s.bg(rgb(theme::SELECTED)))
                         .child(label)
-                        .child(div().text_xl().child(yuan(v)))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("total-{kind}"))
+                                .text_xl()
+                                .whitespace_nowrap()
+                                .child(amount),
+                        )
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.busy {
                                 return;
@@ -1392,6 +1400,30 @@ mod native_ui {
                 let m = s.overview.as_ref().unwrap();
                 assert_eq!((m.count, m.income, m.expense), (2, 800, 1299));
             });
+            view.update(cx, |s, cx| {
+                let m = s.overview.as_mut().unwrap();
+                m.income = 2_500_002_345;
+                m.expense = 99_999_999_999_999_999;
+                cx.notify();
+            });
+            for width in [720., 772., 960., 1440.] {
+                cx.simulate_resize(gpui::size(px(width), px(900.)));
+                cx.run_until_parked();
+                for (metric, label) in [
+                    ("metric-0", "total-0"),
+                    ("metric-1", "total-1"),
+                    ("metric-2", "total-2"),
+                ] {
+                    let card = cx.debug_bounds(metric).unwrap();
+                    let total = cx.debug_bounds(label).unwrap();
+                    assert!(
+                        card.right() <= px(width)
+                            && total.right() <= card.right()
+                            && total.bottom() <= card.bottom(),
+                        "{width} {card:?} {total:?}"
+                    );
+                }
+            }
             click(cx, "month-0");
             view.read_with(cx, |s, _| {
                 assert_eq!(s.month, -1);
