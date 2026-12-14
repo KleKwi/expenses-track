@@ -156,8 +156,13 @@ impl Ledger {
                 return Err("升级后的备份校验失败".into());
             }
         }
-        replace(&mut self.0, &stage, original.revision)
-            .map_err(|e| format!("恢复未能确认，请核对账本及安全副本：{e}"))
+        replace(&mut self.0, &stage, original.revision).map_err(|e| {
+            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+                "账本存储空间不足，恢复未完成。请核对账本和安全副本，释放空间后再试。".to_owned()
+            } else {
+                format!("恢复未能确认，请核对账本及安全副本：{e}")
+            }
+        })
     }
     pub fn snapshot(&self, path: &Path) -> Result<Snapshot> {
         let token: String = self
@@ -204,6 +209,64 @@ impl Ledger {
 mod tests {
     use super::*;
     use crate::storage::{Entry, tests::temp};
+    #[test]
+    fn restore_full_rolls_back_and_retries_after_reopen() {
+        let large = temp();
+        let source = temp();
+        let p = temp();
+        let safety = temp();
+        let retry = temp();
+        let fixture = Ledger::open(&large).unwrap();
+        fixture
+            .0
+            .execute_batch(
+                "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1000)
+          INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note)
+          SELECT printf('sample-%d',n),'expense',100,'2026-01-01',
+          (SELECT id FROM categories WHERE name='餐饮' AND direction='expense'),'午餐' FROM seq",
+            )
+            .unwrap();
+        let info = fixture.snapshot(&source).unwrap();
+        drop(fixture);
+        let mut db = Ledger::open(&p).unwrap();
+        let entry = Entry {
+            income: false,
+            day: "2026-01-02".into(),
+            category: "餐饮".into(),
+            fen: 567,
+            note: "原账".into(),
+        };
+        db.save("original", &entry).unwrap();
+        // Limit only the destination connection; never fill the host volume.
+        let pages: i64 =
+            db.0.query_row("PRAGMA page_count", [], |r| r.get(0))
+                .unwrap();
+        let limit: i64 =
+            db.0.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(limit, pages);
+        let err = db.restore(&source, &info, &safety).unwrap_err();
+        assert!(err.contains("空间不足"), "{err}");
+        drop(db);
+        assert_eq!(Snapshot::inspect(&source).unwrap(), info);
+        assert_eq!(Snapshot::inspect(&safety).unwrap().count, 1);
+        let mut db = Ledger::open(&p).unwrap();
+        assert_eq!(db.revision().unwrap(), 1);
+        let all = db.search(&Default::default()).unwrap();
+        assert_eq!((all.count, all.expense), (1, 567));
+        db.save("original", &entry).unwrap();
+        assert_eq!(db.revision().unwrap(), 1);
+        db.restore(&source, &info, &retry).unwrap();
+        drop(db);
+        let db = Ledger::open(&p).unwrap();
+        let all = db.search(&Default::default()).unwrap();
+        assert_eq!((all.count, all.expense), (1000, 100000));
+        assert_eq!(db.revision().unwrap(), 2);
+        drop(db);
+        for file in [large, source, p, safety, retry] {
+            fs::remove_file(file).unwrap();
+        }
+    }
     #[test]
     fn failed_safety_copy_preserves_current_ledger_after_restart() {
         let p = temp();
