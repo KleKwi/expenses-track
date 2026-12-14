@@ -1,0 +1,164 @@
+//! Bounded container decoding. Template validation must precede posting.
+use std::io::Read;
+pub const MAX_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_ROWS: usize = 50000;
+pub const MAX_COLUMNS: usize = 64;
+pub const MAX_FIELD: usize = 8192;
+#[derive(Debug)]
+pub struct SourceRow {
+    pub line: usize,
+    pub fields: Vec<String>,
+}
+pub fn read_limited(reader: impl Read) -> Result<Vec<u8>, &'static str> {
+    let mut data = Vec::new();
+    reader
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| "无法读取账单")?;
+    if data.len() > MAX_BYTES {
+        return Err("文件超过 10 MiB");
+    }
+    if data.is_empty() {
+        return Err("文件为空");
+    }
+    Ok(data)
+}
+// csv tolerates malformed quotes. Reject them and excessive widths before allocating records.
+fn validate(text: &str) -> Result<Vec<usize>, &'static str> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum State {
+        Start,
+        Plain,
+        Quoted,
+        Closed,
+    }
+    use State::*;
+    let mut state = Start;
+    let (mut line, mut start, mut cols, mut size) = (1, 1, 1, 0);
+    let mut lines = vec![];
+    let mut bytes = text.bytes().chain([b'\n']).peekable();
+    while let Some(b) = bytes.next() {
+        if b == 0 {
+            return Err("不是文本 CSV");
+        }
+        if matches!(b, b'\r' | b'\n') {
+            let pair = b == b'\r' && bytes.peek() == Some(&b'\n');
+            if pair {
+                bytes.next();
+            }
+            line += 1;
+            if state != Quoted {
+                if cols > 1 || state != Start {
+                    lines.push(start);
+                }
+                if lines.len() > MAX_ROWS {
+                    return Err("账单超过 50000 行");
+                }
+                start = line;
+                cols = 1;
+                size = 0;
+                state = Start;
+                continue;
+            }
+            size += usize::from(pair);
+        }
+        match (b, state) {
+            (b'"', Start) => {
+                state = Quoted;
+                continue;
+            }
+            (b'"', Quoted) => {
+                state = Closed;
+                continue;
+            }
+            (b'"', Closed) => state = Quoted,
+            (b',', s) if s != Quoted => {
+                cols += 1;
+                if cols > MAX_COLUMNS {
+                    return Err("账单超过 64 列");
+                }
+                state = Start;
+                size = 0;
+                continue;
+            }
+            (_, Closed) | (b'"', Plain) => return Err("CSV 引号格式错误"),
+            (_, Start) => state = Plain,
+            _ => {}
+        }
+        size += 1;
+        if size > MAX_FIELD {
+            return Err("字段超过 8192 字节");
+        }
+    }
+    if state == Quoted {
+        return Err("CSV 引号未闭合");
+    }
+    Ok(lines)
+}
+pub fn read_csv(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
+    let data = read_limited(reader)?;
+    let text = std::str::from_utf8(&data).map_err(|_| "请另存为 UTF-8 CSV")?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lines = validate(text)?;
+    let mut csv = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    let mut rows = Vec::with_capacity(lines.len());
+    for record in csv.records() {
+        let record = record.map_err(|_| "CSV 记录无法读取")?;
+        let line = *lines.get(rows.len()).ok_or("CSV 行号不一致")?;
+        rows.push(SourceRow {
+            line,
+            fields: record.iter().map(str::to_owned).collect(),
+        });
+    }
+    if rows.len() != lines.len() || !rows.iter().any(|r| r.fields.len() > 1) {
+        return Err("未找到 CSV 表格");
+    }
+    Ok(rows)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn physical_lines() {
+        let rows = read_csv(
+            "\u{feff}说明\r\n\r\n金额,备注\r\n12.30,\"早,餐\r\n\"\"店\"\"\"\r\n001,=1+2".as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.line).collect::<Vec<_>>(),
+            [1, 3, 4, 6]
+        );
+        assert_eq!(rows[0].fields, ["说明"]);
+        assert_eq!(rows[2].fields, ["12.30", "早,餐\r\n\"店\""]);
+        assert_eq!(rows[3].fields, ["001", "=1+2"]);
+    }
+    #[test]
+    fn malformed() {
+        for s in [
+            "",
+            "a,b\n1,\"bad",
+            "x,\"y\"z",
+            "a,b\"",
+            "a,\0",
+            "not a table",
+        ] {
+            assert!(read_csv(s.as_bytes()).is_err());
+        }
+        assert!(read_csv(&[0xff, b','][..]).is_err());
+    }
+    #[test]
+    fn limits() {
+        for n in [0, 1] {
+            assert_eq!(
+                read_limited(std::io::repeat(1).take((MAX_BYTES + n) as u64)).is_ok(),
+                n == 0
+            );
+            assert_eq!(validate(&"x\n".repeat(MAX_ROWS + n)).is_ok(), n == 0);
+            assert_eq!(validate(&",".repeat(MAX_COLUMNS - 1 + n)).is_ok(), n == 0);
+            assert_eq!(validate(&"x".repeat(MAX_FIELD + n)).is_ok(), n == 0);
+        }
+    }
+}
