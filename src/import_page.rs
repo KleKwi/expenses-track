@@ -709,6 +709,48 @@ mod tests {
                 }
             }
             println!("{key}: new after in-file comparison {new}");
+            let dir = std::env::temp_dir().join(format!(
+                "preview-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir(&dir).unwrap();
+            let db = expenses_track::storage::Worker::start(dir.join("probe.db")).unwrap();
+            let preview = db.preview(rows).unwrap().recv().unwrap().unwrap();
+            db.shutdown().unwrap();
+            for name in ["probe.db", "probe.lock"] {
+                std::fs::remove_file(dir.join(name)).unwrap();
+            }
+            std::fs::remove_dir(dir).unwrap();
+            let mut groups = std::collections::BTreeMap::new();
+            for item in &preview.items {
+                if item.source.manual_only {
+                    assert_ne!(item.selected(), Some(true));
+                }
+                groups
+                    .entry(format!(
+                        "{:?} {:?}",
+                        item.status,
+                        match &item.source.event {
+                            Some(expenses_track::storage::ImportEvent::Transfer) => "transfer",
+                            Some(_) => "refund",
+                            None => "-",
+                        }
+                    ))
+                    .or_insert_with(Vec::new)
+                    .push(item.source.line);
+            }
+            println!(
+                "{key}: default {} pending {}",
+                preview.totals().count,
+                preview.totals().pending
+            );
+            for (group, lines) in groups {
+                println!("{key}: {group} {lines:?}");
+            }
         }
     }
     #[test]
