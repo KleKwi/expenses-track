@@ -102,16 +102,22 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
                         | ("余额提现", "不计收支", "交易成功" | "提现成功")
                 )
             });
+            let bill = fields.is_some_and(|f| {
+                matches!(
+                    (f[1].trim(), f[5].trim(), f[8].trim()),
+                    ("充值缴费", "支出", "交易成功" | "充值成功" | "支付成功")
+                )
+            });
             let mut state = fields.map_or(Outcome::Invalid("支付宝列数不符"), |f| {
-                classify(f, refund || transfer)
+                classify(f, refund || transfer || bill)
             });
             if transfer && let Outcome::Ready(e) = &mut state {
                 e.category.clear();
             }
-            let manual_only = (refund || transfer) && matches!(state, Outcome::Ready(_));
+            let manual_only = (refund || transfer || bill) && matches!(state, Outcome::Ready(_));
             Candidate {
                 manual_only,
-                event: manual_only.then_some(if transfer {
+                event: (manual_only && !bill).then_some(if transfer {
                     crate::storage::ImportEvent::Transfer
                 } else {
                     crate::storage::ImportEvent::Refund(None)
@@ -250,6 +256,28 @@ mod tests {
         ] {
             let c = parse(kind, status, direction);
             assert!(c.event.is_none() && matches!(c.state, Outcome::Review(_)));
+        }
+    }
+    #[test]
+    fn bill_payments_require_explicit_expense_confirmation() {
+        let data = sample().replace("餐饮美食", "充值缴费");
+        let parse = |s: &str| decode(s.as_bytes()).unwrap().remove(0);
+        for status in ["交易成功", "充值成功", "支付成功"] {
+            let c = parse(&data.replace("交易成功", status));
+            assert!(c.manual_only && c.event.is_none());
+            assert!(
+                matches!(c.state,Outcome::Ready(e) if !e.income && e.fen==120 && e.category=="未分类")
+            );
+        }
+        for s in [
+            data.replace("支出", "收入"),
+            data.replace("支出", "不计收支"),
+            data.replace("交易成功", "充值中"),
+            data.replace("交易成功", "交易关闭"),
+            data.replace("1.20", "1.201"),
+        ] {
+            let c = parse(&s);
+            assert!(!c.manual_only && c.event.is_none() && !matches!(c.state, Outcome::Ready(_)));
         }
     }
     #[test]

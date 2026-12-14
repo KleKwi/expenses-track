@@ -240,6 +240,7 @@ if special_ids.contains(&c.line)
                         None,
                     ),
                     Decision::New if c.manual_only && c.event==Some(ImportEvent::Transfer) => (Status::Manual,"仅本人账户之间划转才可勾选，不计入收支",None,None),
+                    Decision::New if c.manual_only && c.event.is_none() && matches!(&c.state,Outcome::Ready(e) if !e.income) => (Status::Manual,"仅实际缴费支出可勾选，自有账户充值或已记消费请跳过",None,None),
                     Decision::New if c.manual_only && c.event.is_none() => (Status::Manual,"请确认属于实际收入，代收或垫付返还请跳过",None,None),
                     Decision::New if c.manual_only => (Status::Manual,"未关联原单，请确认退款金额及到账日期后保留",None,None),
                     Decision::New => (Status::New, "", None, Some(true)),
