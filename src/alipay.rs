@@ -226,10 +226,10 @@ fn classify(f: &[String], special: bool) -> Outcome {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn sample() -> String {
+    pub(crate) fn sample() -> String {
         format!(
             "\u{feff}支付宝账户：demo\r\n\r\n{},\r\n2024-02-29 23:59:00,餐饮美食,,,\"茶,点\",支出,1.20,,交易成功,00012\t,999,,\r\n",
             HEADER.join(",")

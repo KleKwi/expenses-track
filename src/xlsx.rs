@@ -377,7 +377,7 @@ fn valid_clock(clock: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::read_xlsx;
     fn workbook(cell: &str) -> Vec<u8> {
         sheet_package(&format!(
@@ -413,6 +413,9 @@ mod tests {
         directed(amount, kind, status, "支出")
     }
     fn directed(amount: &str, kind: &str, status: &str, direction: &str) -> Vec<u8> {
+        wallet_sheet(&[(amount, kind, status, direction, "000012345678901234567890")])
+    }
+    pub(crate) fn wallet_sheet(rows: &[(&str, &str, &str, &str, &str)]) -> Vec<u8> {
         fn row(line: usize, values: &[&str], amount: Option<&str>) -> String {
             let mut xml = format!(r#"<row r="{line}">"#);
             for (i, v) in values.iter().enumerate() {
@@ -427,24 +430,24 @@ mod tests {
             }
             xml + "</row>"
         }
-        let data = [
-            "2026-12-01 11:11:11",
-            kind,
-            "店铺",
-            "早餐",
-            direction,
-            "",
-            "零钱",
-            status,
-            "000012345678901234567890",
-            "商户号",
-            "/",
-        ];
-        sheet_package(
-            &(row(1, &["微信支付账单明细"], None)
-                + &row(18, &WECHAT_HEADER, None)
-                + &row(19, &data, Some(amount))),
-        )
+        let mut xml = row(1, &["微信支付账单明细"], None) + &row(18, &WECHAT_HEADER, None);
+        for (i, &(amount, kind, status, direction, id)) in rows.iter().enumerate() {
+            let data = [
+                "2026-12-01 11:11:11",
+                kind,
+                "店铺",
+                "早餐",
+                direction,
+                "",
+                "零钱",
+                status,
+                id,
+                "商户号",
+                "/",
+            ];
+            xml.push_str(&row(19 + i, &data, Some(amount)));
+        }
+        sheet_package(&xml)
     }
 
     #[test]

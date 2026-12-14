@@ -309,6 +309,69 @@ mod tests {
     use super::*;
     use crate::import::{ledger_v1, read_csv};
     #[test]
+    fn mixed_files_post_only_confirmed_source_rows() {
+        use crate::import::{alipay, decode_workbook, wallet_sheet};
+        let mut csv = alipay::tests::sample();
+        for (id, amount, kind, direction, status) in [
+            ("13", "1.201", "餐饮美食", "支出", "交易成功"),
+            ("14", "1.20", "餐饮美食", "支出", "交易成功"),
+            ("15", "0.30", "退款", "不计收支", "退款成功"),
+        ] {
+            csv.push_str(&format!(
+                "2024-02-29 23:59:00,{kind},,,早餐,{direction},{amount},,{status},{id},999,,\r\n"
+            ));
+        }
+        let sheet = wallet_sheet(&[
+            ("1.20", "商户消费", "支付成功", "支出", "00012"),
+            ("1.201", "商户消费", "支付成功", "支出", "13"),
+            ("1.20", "商户消费", "支付成功", "支出", "14"),
+            ("0.30", "退款", "退款成功", "收入", "15"),
+        ]);
+        for (rows, start) in [
+            (alipay::decode(csv.as_bytes()).unwrap(), 4),
+            (decode_workbook(&sheet).unwrap(), 19),
+        ] {
+            let path = super::super::tests::temp();
+            let mut db = Ledger::open(&path).unwrap();
+            let mut p = db.preview(rows).unwrap();
+            assert_eq!(
+                p.items.iter().map(|i| &i.status).collect::<Vec<_>>(),
+                [
+                    &Status::New,
+                    &Status::Invalid,
+                    &Status::Possible,
+                    &Status::Manual
+                ]
+            );
+            assert_eq!(p.items[1].source.line, start + 1);
+            assert!(!p.items[1].reason.is_empty());
+            assert!(p.choose(1, true).is_err());
+            p.choose(1, false).unwrap();
+            p.choose(2, true).unwrap();
+            assert!(p.batch().is_err());
+            p.choose(3, true).unwrap();
+            let batch = p.batch().unwrap();
+            assert_eq!(p.totals().expense, 210);
+            let counts = |db: &Ledger| {
+                db.0.query_row("SELECT (SELECT count(*) FROM entries),(SELECT count(*) FROM import_rows),(SELECT count(*) FROM import_batches)",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap()
+            };
+            assert_eq!(counts(&db), (0, 0, 0));
+            db.post_batch(&batch).unwrap();
+            assert_eq!(counts(&db), (3, 4, 1));
+            let actual=db.0.prepare("SELECT source_line,external_id,e.kind,e.amount_fen FROM import_rows r JOIN entries e ON e.id=r.entry_id ORDER BY source_line").unwrap().query_map([],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            assert_eq!(
+                actual,
+                [
+                    (start, "00012".into(), "expense".into(), 120),
+                    (start + 2, "14".into(), "expense".into(), 120),
+                    (start + 3, "15".into(), "refund".into(), 30)
+                ]
+            );
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    #[test]
     fn mixed_platform_manual_choices_and_replay() {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();

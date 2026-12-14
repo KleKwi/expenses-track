@@ -12,6 +12,8 @@ mod xlsx;
 use std::io::Read;
 pub use template::{Candidate, Outcome, ledger_v1};
 pub use xlsx::decode as decode_workbook;
+#[cfg(test)]
+pub(crate) use xlsx::tests::wallet_sheet;
 pub use xlsx::{check_xlsx, read_xlsx};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_ROWS: usize = 50000;
