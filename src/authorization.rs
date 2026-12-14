@@ -16,6 +16,9 @@ pub struct Target {
     pub(crate) model: String,
 }
 impl Target {
+    pub fn destination(&self) -> String {
+        format!("{} · {}", self.endpoint, self.model)
+    }
     pub fn new(protocol: Protocol, base: &str, model: &str) -> Result<Self, &'static str> {
         if model.trim().is_empty() || model.chars().any(char::is_control) {
             return Err("请填写有效模型名");

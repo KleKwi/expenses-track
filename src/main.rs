@@ -1,3 +1,4 @@
+mod assistant;
 mod entry;
 mod import_page;
 mod input;
@@ -47,6 +48,7 @@ impl Filters {
     }
 }
 struct Desktop {
+    assistant: assistant::Assistant,
     import_page: import_page::ImportPage,
     month: i32,
     overview: Option<expenses_track::storage::Matches>,
@@ -526,6 +528,9 @@ impl Render for Desktop {
                         if this.busy {
                             return;
                         }
+                        if this.page != page {
+                            this.assistant.cancel();
+                        }
                         this.page = page;
                         if !this.preview() && matches!(page, Page::Overview | Page::Ledger) {
                             this.request(None, cx);
@@ -567,7 +572,7 @@ impl Render for Desktop {
                                         "性能验证 · 10,000 笔合成流水，不写入账本"
                                     }
                                     Page::Ledger => self.status.as_str(),
-                                    Page::Assistant => "尚未配置 AI 服务",
+                                    Page::Assistant => self.assistant.message.as_str(),
                                     Page::Import if self.import_page.message.is_empty() => {
                                         "支持账本流水-v1 模板 · 文件仅在本机处理"
                                     }
@@ -577,6 +582,9 @@ impl Render for Desktop {
                                 .to_owned(),
                             ),
                     )
+                    .when(self.page == Page::Assistant && !self.preview(), |p| {
+                        p.child(self.assistant_panel(cx))
+                    })
                     .when(self.page == Page::Import && !self.preview(), |p| {
                         p.child(self.import_panel(cx))
                     })
@@ -722,6 +730,7 @@ mod native_ui {
                     uncertain: false,
                     status: String::new(),
                     draft: None,
+                    assistant: assistant::Assistant::new(cx),
                     import_page: Default::default(),
                     input: None,
                     page: Page::Overview,
@@ -736,6 +745,21 @@ mod native_ui {
         }
         Arc::try_unwrap(worker).ok().unwrap().shutdown().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn assistant_requires_authorization() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-2");
+            click(cx, "ai-action");
+            view.update(cx, |s, cx| {
+                assert!(s.assistant.message.contains("设置"));
+                s.assistant.simulate_cancel(cx);
+            });
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+        });
     }
     #[test]
     fn import_selection_cancel_and_commit() {
@@ -1120,7 +1144,7 @@ fn main() {
                         }
                         .into(),
                         draft: None,
-                        import_page:Default::default(),
+                        assistant:assistant::Assistant::new(cx),import_page:Default::default(),
                         input: std::env::args_os()
                             .any(|a| a == "--probe-input")
                             .then(|| cx.new(input_probe::InputProbe::new)),
