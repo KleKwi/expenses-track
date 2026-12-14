@@ -1,0 +1,257 @@
+use super::{Batch, Entry, Ledger, Posting, Receiver, Result, Worker};
+use crate::import::{Candidate, Decision, Original, Outcome, Peer, compare};
+use std::collections::{HashMap, HashSet};
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    New,
+    Existing,
+    Conflict,
+    Possible,
+    Invalid,
+    Review,
+    Skipped,
+}
+#[derive(Debug)]
+pub struct Item {
+    pub source: Candidate,
+    pub status: Status,
+    pub reason: String,
+    pub counterpart: Option<Entry>,
+    selected: Option<bool>,
+}
+impl Item {
+    pub fn selected(&self) -> Option<bool> {
+        self.selected
+    }
+}
+#[derive(Default, Debug)]
+pub struct Totals {
+    pub count: usize,
+    pub pending: usize,
+    pub income: i128,
+    pub expense: i128,
+}
+#[derive(Debug)]
+pub struct Preview {
+    pub items: Vec<Item>,
+    id: String,
+    revision: i64,
+}
+impl Preview {
+    pub fn choose(&mut self, index: usize, keep: bool) -> Result<()> {
+        let item = self.items.get_mut(index).ok_or("无效行")?;
+        if keep && !matches!(item.status, Status::New | Status::Possible) {
+            return Err("该行不能直接入账".into());
+        }
+        item.selected = Some(keep);
+        Ok(())
+    }
+    pub fn totals(&self) -> Totals {
+        let mut t = Totals::default();
+        for i in &self.items {
+            match i.selected {
+                None => t.pending += 1,
+                Some(true) => {
+                    if let Outcome::Ready(e) = &i.source.state {
+                        t.count += 1;
+                        if e.income {
+                            t.income += i128::from(e.fen)
+                        } else {
+                            t.expense += i128::from(e.fen)
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        t
+    }
+    pub fn batch(&self) -> Result<Batch> {
+        let t = self.totals();
+        if t.pending > 0 || t.count == 0 {
+            return Err("请核对所有问题行并至少选择一笔交易".into());
+        }
+        let mut rows = Vec::new();
+        for i in &self.items {
+            let c = &i.source;
+            let action = match (&c.state, i.selected) {
+                (Outcome::Ready(e), Some(true)) => Ok(e.clone()),
+                (_, Some(false)) => Err(if i.reason.is_empty() {
+                    "用户跳过".into()
+                } else {
+                    i.reason.clone()
+                }),
+                _ => return Err("无效选择".into()),
+            };
+            rows.push(Posting {
+                line: c.line as i64,
+                account: c.account.clone(),
+                external_id: c.external_id.clone(),
+                action,
+            });
+        }
+        Ok(Batch {
+            id: self.id.clone(),
+            revision: self.revision,
+            rows,
+        })
+    }
+}
+impl Worker {
+    pub fn preview(&self, rows: Vec<Candidate>) -> Result<Receiver<Result<Preview>>> {
+        self.with_ledger(move |db| db.preview(rows).map_err(|e| e.to_string()))
+    }
+}
+impl Ledger {
+    fn preview(&mut self, rows: Vec<Candidate>) -> rusqlite::Result<Preview> {
+        let tx = self.0.transaction()?;
+        let (id, revision) = tx.query_row(
+            "SELECT lower(hex(randomblob(16))),revision FROM ledger_meta WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut keys = HashSet::new();
+        let mut original = HashMap::new();
+        let mut live = HashMap::new();
+        let mut lines = HashMap::new();
+        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,category,amount_fen,note FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
+        for c in &rows {
+            if let Outcome::Ready(e) = &c.state {
+                lines.insert(c.line, e);
+                keys.insert((e.day.clone(), e.income, e.fen));
+                if !c.account.is_empty() && !c.external_id.is_empty() {
+                    let mut cursor = q.query([&c.account, &c.external_id])?;
+                    if let Some(r) = cursor.next()? {
+                        original
+                            .insert((c.account.as_str(), c.external_id.as_str()), read_peer(r)?);
+                    }
+                }
+            }
+        }
+        let mut active=tx.prepare("SELECT e.id,kind='income',occurred_day,name,amount_fen,note FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL ORDER BY occurred_day DESC,e.id DESC")?;
+        let mut cursor = active.query([])?;
+        while !keys.is_empty() {
+            let Some(r) = cursor.next()? else { break };
+            let day: String = r.get(2)?;
+            if keys.remove(&(day, r.get(1)?, r.get(4)?)) {
+                let (id, e) = read_peer(r)?;
+                live.insert(id, e);
+            }
+        }
+        let originals: Vec<_> = original
+            .iter()
+            .map(|(&(account, external_id), (id, entry))| Original {
+                id,
+                account,
+                external_id,
+                entry,
+            })
+            .collect();
+        let decisions = compare(
+            &rows,
+            &originals,
+            live.iter().map(|(id, e)| (id.as_str(), e)),
+        );
+        let details: Vec<_> = rows
+            .iter()
+            .zip(decisions)
+            .map(|(c, d)| {
+                let (status, reason, peer, selected) = match d {
+                    Decision::New => (Status::New, "", None, Some(true)),
+                    Decision::Possible(p) => (Status::Possible, "疑似重复", Some(p), None),
+                    Decision::Conflict(p) => (Status::Conflict, "编号冲突", Some(p), None),
+                    Decision::Existing(p) => (Status::Existing, "已存在", Some(p), Some(false)),
+                    Decision::NotReady => match &c.state {
+                        Outcome::Invalid(s) => (Status::Invalid, *s, None, None),
+                        Outcome::Review(s) => (Status::Review, *s, None, None),
+                        Outcome::Skipped(s) => (Status::Skipped, *s, None, Some(false)),
+                        _ => unreachable!(),
+                    },
+                };
+                let (reason, counterpart) = match peer {
+                    None => (reason.to_owned(), None),
+                    Some(Peer::Line(n)) => (
+                        format!("{reason}：源行 {n}"),
+                        lines.get(&n).copied().cloned(),
+                    ),
+                    Some(Peer::Stored(id)) => (
+                        format!("{reason}：账单 {id}"),
+                        if status == Status::Possible {
+                            live.get(id).cloned()
+                        } else {
+                            original
+                                .get(&(c.account.as_str(), c.external_id.as_str()))
+                                .map(|x| x.1.clone())
+                        },
+                    ),
+                };
+                (status, reason, counterpart, selected)
+            })
+            .collect();
+        let items = rows
+            .into_iter()
+            .zip(details)
+            .map(|(source, (status, reason, counterpart, selected))| Item {
+                source,
+                status,
+                reason,
+                counterpart,
+                selected,
+            })
+            .collect();
+        Ok(Preview {
+            items,
+            id,
+            revision,
+        })
+    }
+}
+fn read_peer(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Entry)> {
+    Ok((
+        r.get(0)?,
+        Entry {
+            income: r.get(1)?,
+            day: r.get(2)?,
+            category: r.get(3)?,
+            fen: r.get(4)?,
+            note: r.get(5)?,
+        },
+    ))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::{ledger_v1, read_csv};
+    #[test]
+    fn preview_reimport_and_select() {
+        let path = super::super::tests::temp();
+        let w = Worker::start(path.clone()).unwrap();
+        let load =
+            || ledger_v1(&read_csv(&include_bytes!("../ledger-v1.csv")[..]).unwrap()).unwrap();
+        let preview = |rows| w.preview(rows).unwrap().recv().unwrap().unwrap();
+        let p = preview(load());
+        assert_eq!(p.totals().expense, 1230);
+        assert_eq!(p.totals().income, 900001);
+        w.post_batch(p.batch().unwrap())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let mut rows = load();
+        rows[0].external_id.clear();
+        let mut p = preview(rows);
+        assert_eq!(p.items[0].status, Status::Possible);
+        assert_eq!(p.items[0].counterpart.as_ref().unwrap().fen, 1230);
+        assert_eq!(p.items[1].status, Status::Existing);
+        assert!(p.choose(1, true).is_err());
+        assert!(p.batch().is_err());
+        p.choose(0, true).unwrap();
+        assert_eq!(p.totals().count, 1);
+        assert!(p.batch().is_ok());
+        p.choose(0, false).unwrap();
+        assert!(p.batch().is_err());
+        w.shutdown().unwrap();
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+}

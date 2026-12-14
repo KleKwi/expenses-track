@@ -44,7 +44,10 @@ fn upgrade_v1(db: &mut Connection, path: &Path) -> rusqlite::Result<()> {
 }
 #[path = "batch.rs"]
 mod batch;
+#[path = "preview.rs"]
+mod preview;
 pub use batch::{Batch, Posting, Receipt};
+pub use preview::{Item, Preview, Status, Totals};
 pub struct Ledger(Connection);
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
