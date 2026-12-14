@@ -3,6 +3,7 @@ mod entry;
 mod import_page;
 mod input;
 mod input_probe;
+mod settings;
 mod theme;
 use expenses_track::Page;
 use gpui::{prelude::*, *};
@@ -48,6 +49,7 @@ impl Filters {
     }
 }
 struct Desktop {
+    settings: settings::Settings,
     assistant: assistant::Assistant,
     import_page: import_page::ImportPage,
     month: i32,
@@ -531,6 +533,9 @@ impl Render for Desktop {
                         if this.page != page {
                             this.assistant.cancel();
                         }
+                        if this.page != page {
+                            this.settings.reset();
+                        }
                         this.page = page;
                         if !this.preview() && matches!(page, Page::Overview | Page::Ledger) {
                             this.request(None, cx);
@@ -577,11 +582,14 @@ impl Render for Desktop {
                                         "支持账本流水-v1 模板 · 文件仅在本机处理"
                                     }
                                     Page::Import => self.import_page.message.as_str(),
-                                    Page::Settings => "个人账本 · 人民币（CNY）",
+                                    Page::Settings => self.settings.message.as_str(),
                                 }
                                 .to_owned(),
                             ),
                     )
+                    .when(self.page == Page::Settings && !self.preview(), |p| {
+                        p.child(self.settings_panel(cx))
+                    })
                     .when(self.page == Page::Assistant && !self.preview(), |p| {
                         p.child(self.assistant_panel(cx))
                     })
@@ -730,6 +738,7 @@ mod native_ui {
                     uncertain: false,
                     status: String::new(),
                     draft: None,
+                    settings: settings::Settings::new(cx),
                     assistant: assistant::Assistant::new(cx),
                     import_page: Default::default(),
                     input: None,
@@ -745,6 +754,18 @@ mod native_ui {
         }
         Arc::try_unwrap(worker).ok().unwrap().shutdown().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn settings_require_target_and_delete_confirmation() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-4");
+            click(cx, "config-review");
+            view.read_with(cx, |s, _| assert!(s.settings.message.contains("模型")));
+            click(cx, "config-remove");
+            assert!(cx.debug_bounds("config-confirm").is_some());
+            click(cx, "config-back");
+            assert!(cx.debug_bounds("config-confirm").is_none());
+        });
     }
     #[test]
     fn assistant_requires_authorization() {
@@ -1144,7 +1165,7 @@ fn main() {
                         }
                         .into(),
                         draft: None,
-                        assistant:assistant::Assistant::new(cx),import_page:Default::default(),
+                        settings:settings::Settings::new(cx),assistant:assistant::Assistant::new(cx),import_page:Default::default(),
                         input: std::env::args_os()
                             .any(|a| a == "--probe-input")
                             .then(|| cx.new(input_probe::InputProbe::new)),

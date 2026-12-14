@@ -1,0 +1,188 @@
+use crate::{Desktop, input, theme};
+use expenses_track::{
+    ai::Protocol,
+    authorization::{PendingService, Session, Target, TestedService, WindowsVault},
+};
+use gpui::{prelude::*, *};
+use gpui_widgets::TextInput;
+use std::sync::Arc;
+enum Stage {
+    Edit,
+    Review(Target),
+    Testing(Arc<()>),
+    Passed(TestedService),
+    Remove,
+}
+pub(super) struct Settings {
+    protocol: Protocol,
+    base: Entity<TextInput>,
+    model: Entity<TextInput>,
+    stage: Stage,
+    pub message: String,
+}
+impl Settings {
+    pub fn new(cx: &mut Context<Desktop>) -> Self {
+        Self {
+            protocol: Protocol::OpenAi,
+            base: cx.new(input::ime_input),
+            model: cx.new(input::ime_input),
+            stage: Stage::Edit,
+            message: "个人账本 · 人民币（CNY） · AI 默认关闭".into(),
+        }
+    }
+    pub fn reset(&mut self) {
+        if !matches!(self.stage, Stage::Edit) {
+            self.stage = Stage::Edit;
+            self.message = "配置操作已取消，已发送的请求无法撤回".into()
+        }
+    }
+    fn test(&mut self, t: Target, cx: &mut Context<Desktop>) -> Result<(), &'static str> {
+        let key = cx
+            .read_from_clipboard()
+            .and_then(|c| c.text())
+            .ok_or("请先复制密钥")?;
+        let pending = PendingService::new(t, key)?;
+        let id = Arc::new(());
+        let token = Arc::downgrade(&id);
+        self.stage = Stage::Testing(id);
+        self.message = "测试中，请自行清理剪贴板中的密钥".into();
+        let task = cx.background_executor().spawn(async move {
+            token.upgrade().ok_or("已取消")?;
+            pending.test_connection()
+        });
+        let Stage::Testing(id) = &self.stage else {
+            unreachable!()
+        };
+        let guard = Arc::downgrade(id);
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |s, cx| {
+                if guard.upgrade().is_none() {
+                    return;
+                }
+                let a = &mut s.settings;
+                match result {
+                    Ok(v) => {
+                        a.stage = Stage::Passed(v);
+                        a.message = "连接测试通过，尚未启用新配置；不代表记账验证通过".into()
+                    }
+                    Err(e) => {
+                        a.stage = Stage::Edit;
+                        a.message = e.into()
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+        Ok(())
+    }
+}
+fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .cursor_pointer()
+        .rounded_md()
+        .px_3()
+        .py_2()
+        .bg(rgb(theme::SELECTED))
+        .text_color(rgb(theme::BRAND))
+        .child(label)
+}
+impl Desktop {
+    fn configure(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), &'static str> {
+        let a = &mut self.settings;
+        match (id, &a.stage) {
+            ("config-back", _) => a.reset(),
+            ("config-switch", Stage::Edit) => {
+                a.protocol = if a.protocol == Protocol::Claude {
+                    Protocol::OpenAi
+                } else {
+                    Protocol::Claude
+                }
+            }
+            ("config-review", Stage::Edit) => {
+                let t = Target::new(
+                    a.protocol,
+                    &a.base.read(cx).text(),
+                    &a.model.read(cx).text(),
+                )?;
+                a.stage = Stage::Review(t);
+                a.message = "请确认接收方，测试可能产生费用".into()
+            }
+            ("config-test", Stage::Review(t)) => a.test(t.clone(), cx)?,
+            ("config-save" | "config-session", Stage::Passed(v)) => {
+                let mut vault = WindowsVault;
+                let active = v.activate(
+                    v.target(),
+                    if id == "config-save" {
+                        Some(&mut vault)
+                    } else {
+                        None
+                    },
+                )?;
+                self.assistant.cancel();
+                self.assistant.active = Some(active);
+                self.assistant.message = "AI 已启用，每次发送前请确认接收方".into();
+                a.stage = Stage::Edit;
+                a.message = if id == "config-save" {
+                    "已启用并保存系统凭据"
+                } else {
+                    "仅本次会话启用，未更改系统凭据"
+                }
+                .into()
+            }
+            ("config-remove", Stage::Edit) => {
+                a.stage = Stage::Remove;
+                a.message = "删除本应用保存的 Windows 凭据并关闭 AI？此操作不可撤销。".into()
+            }
+            ("config-off", Stage::Edit) | ("config-confirm", Stage::Remove) => {
+                self.assistant.cancel();
+                self.assistant.active = None;
+                self.assistant.message = "AI 已关闭".into();
+                a.stage = Stage::Edit;
+                if id == "config-confirm" {
+                    Session::default().forget(&mut WindowsVault)?;
+                    a.message = "已关闭 AI 并清除系统凭据".into()
+                } else {
+                    a.message = "AI 已关闭，系统凭据未删除".into()
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub(super) fn settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = &self.settings;
+        let action = |id: &'static str, label: &'static str| {
+            button(id, label).on_click(cx.listener(move |s, _, _, cx| {
+                if let Err(e) = s.configure(id, cx) {
+                    s.settings.message = e.into()
+                }
+                cx.notify()
+            }))
+        };
+        let panel = div()
+            .p_5()
+            .bg(rgb(theme::SURFACE))
+            .rounded_md()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                self.assistant
+                    .active
+                    .as_ref()
+                    .map(|(t, _)| format!("AI 已启用 · {}", t.destination()))
+                    .unwrap_or_else(|| "AI 服务 · 已关闭".into()),
+            );
+        let row = || div().flex().gap_3();
+        let back = || action("config-back", "取消");
+        match &a.stage{
+ Stage::Edit=>panel.child(row().child(action("config-switch",if a.protocol==Protocol::OpenAi{"OpenAI · 切换协议"}else{"Claude · 切换协议"}))).child("服务地址 · HTTPS Base URL").child(a.base.clone()).child("模型名称").child(a.model.clone()).child(row().child(action("config-review","核对目标")).child(action("config-off","关闭 AI")).child(action("config-remove","清除凭据"))),
+ Stage::Review(t)=>panel.child(t.destination()).child("请复制 API Key。点击测试将读取剪贴板文本作为密钥，向上述服务发送最小测试，不含账本。请注意剪贴板历史与同步风险。").child(row().child(action("config-test","粘贴密钥并授权测试")).child(back())),
+ Stage::Passed(v)=>panel.child(v.target().destination()).child(row().child(action("config-session","仅本次启用")).child(action("config-save","保存凭据并启用")).child(back())),
+ Stage::Testing(_)=>panel.child(back()),Stage::Remove=>panel.child(row().child(action("config-confirm","确认删除凭据")).child(back()))}
+    }
+}
