@@ -473,6 +473,18 @@ impl Assistant {
         assert_eq!(self.input.read(cx).text(), current);
         assert!(self.running.is_none());
     }
+    pub(super) fn pending_reply(&mut self) -> impl FnOnce(&mut Self, &App) + use<> {
+        let id = Arc::new(());
+        self.running = Some(id.clone());
+        self.message = "等待模型响应".into();
+        move |a, cx| {
+            let source = a.retained_input(cx);
+            let entry=draft::parse(r#"{"intent":"draft","amount":"12.99","kind":"支出","day":"2026-12-12","category":"餐饮","note":"午餐"}"#,"2026-12-13").unwrap();
+            a.finish(id, source, Ok(entry), cx);
+            assert!(a.ready.is_none());
+            assert!(a.message.starts_with("已取消等待"));
+        }
+    }
     pub(super) fn simulate_cancel(&mut self, cx: &App) {
         let id = Arc::new(());
         self.running = Some(id.clone());

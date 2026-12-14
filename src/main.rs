@@ -1322,6 +1322,39 @@ mod native_ui {
         });
     }
     #[test]
+    #[ignore = "模拟模型挂起时的虚拟窗口取消反馈计时"]
+    fn assistant_cancel_latency() {
+        with_window(|worker, view, cx| {
+            click(cx, "nav-2");
+            let mut times = vec![];
+            for i in 0..31 {
+                let reply = view.update(cx, |s, cx| {
+                    cx.notify();
+                    s.assistant.pending_reply()
+                });
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("ai-ask").is_none());
+                let target = cx.debug_bounds("ai-action").unwrap().center();
+                let start = std::time::Instant::now();
+                cx.simulate_click(target, Modifiers::default());
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("ai-ask").is_some());
+                let elapsed = start.elapsed();
+                if i > 0 {
+                    times.push(elapsed)
+                }
+                view.update(cx, |s, cx| reply(&mut s.assistant, cx));
+            }
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+            times.sort();
+            println!("assistant cancel p95={:?} max={:?}", times[28], times[29]);
+            assert!(times[29] <= std::time::Duration::from_secs(1));
+        });
+    }
+    #[test]
     fn assistant_requires_authorization() {
         with_window(|worker, view, cx| {
             click(cx, "nav-2");
