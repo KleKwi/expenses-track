@@ -397,6 +397,86 @@ mod tests {
         std::fs::remove_file(b).unwrap();
     }
     #[test]
+    fn cross_month_details_match_order_totals_and_csv() {
+        use super::super::Special;
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let jan = "2026-01-31";
+        let feb = "2026-02-01";
+        let mut e = fixture(10000, jan);
+        e.category = "餐饮".into();
+        e.merchant = Some("面馆".into());
+        e.note.clear();
+        e.occurred_time = Some("23:59:59".into());
+        db.save("parent", &e).unwrap();
+        e.day = feb.into();
+        e.fen = 2000;
+        e.occurred_time = Some("00:00:00".into());
+        db.save_event("refund", &e, Some(&Special::Refund(Some("parent".into()))))
+            .unwrap();
+        e.fen = 1;
+        e.merchant = None;
+        e.note = "面馆红包".into();
+        for n in 0..30 {
+            db.save(&format!("x{n:02}"), &e).unwrap();
+        }
+        e.occurred_time = None;
+        db.save("unknown", &e).unwrap();
+        e.day = "2026-02-02".into();
+        db.save("outside", &e).unwrap();
+        e.day = feb.into();
+        e.note = "无关".into();
+        db.save("other", &e).unwrap();
+        drop(db);
+        let mut db = Ledger::open(&path).unwrap();
+        let mut f = Filter {
+            start: Some(jan.into()),
+            end: Some(feb.into()),
+            category: Some("餐饮".into()),
+            keyword: "面馆".into(),
+            imported: Some(false),
+            ..Default::default()
+        };
+        let first = db.search(&f).unwrap();
+        assert_eq!(
+            (
+                first.count,
+                first.expense,
+                first.refunds,
+                first.gross_expense
+            ),
+            (33, 8031, 2000, 10031)
+        );
+        assert_eq!(first.daily[jan], 10000);
+        assert_eq!(first.daily[feb], -1969);
+        assert_eq!(first.categories["餐饮"], 8031);
+        let mut expected: Vec<String> = (0..30).rev().map(|n| format!("x{n:02}")).collect();
+        expected.extend(["refund".into(), "unknown".into(), "parent".into()]);
+        f.page = 1;
+        let last = db.search(&f).unwrap();
+        assert_eq!(last.expense, 8031);
+        let listed: Vec<_> = first
+            .rows
+            .iter()
+            .chain(&last.rows)
+            .map(|row| row.id.clone())
+            .collect();
+        assert_eq!(listed, expected);
+        let (bytes, count) = db.encode_csv(f.clone()).unwrap();
+        assert_eq!(count, 33);
+        let ids: Vec<_> = decode_export(&bytes)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.external_id)
+            .collect();
+        assert_eq!(ids, expected);
+        f.start = Some(feb.into());
+        let single = db.search(&f).unwrap();
+        assert_eq!((single.count, single.expense), (32, -1969));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn mixed_formats_survive_reopen_and_export_exact_rows() {
         use crate::import::StatementFormat::*;
         let path = super::super::tests::temp();
