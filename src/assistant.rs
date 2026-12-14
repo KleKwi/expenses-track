@@ -444,6 +444,19 @@ impl Assistant {
 }
 #[cfg(all(test, debug_assertions))]
 impl Assistant {
+    pub(super) fn simulate_failure(&mut self, error: &'static str, w: &mut Window, cx: &mut App) {
+        let source = "午餐12.99".to_owned();
+        self.input
+            .update(cx, |t, cx| t.set_text(source.clone(), w, cx));
+        let id = Arc::new(());
+        self.running = Some(id.clone());
+        self.finish(id, source, Err(error), cx);
+    }
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn retained_input(&self, cx: &App) -> String {
+        self.input.read(cx).text().to_owned()
+    }
+    #[cfg(all(test, debug_assertions))]
     pub(super) fn simulate_draft_reply(
         &mut self,
         source: &str,
@@ -542,6 +555,14 @@ impl Desktop {
                             cx.notify()
                         })),
                 )
+            })
+            .when(a.running.is_none() && a.ready.is_none() && a.answer.is_none(), |p| {
+                p.child(div().id("ai-manual").debug_selector(||"ai-manual".into())
+                    .cursor_pointer().text_color(rgb(theme::BRAND))
+                    .child("转手动记账 · 保留原输入，不发送请求")
+                    .on_click(cx.listener(|v,_,w,cx|{
+                        if !v.busy && v.worker.is_some() && v.assistant.running.is_none() && v.assistant.ready.is_none(){v.open_entry(w,cx);}
+                    })))
             })
             .when_some(a.answer.as_ref(), |p, answer| {
                 p.child(

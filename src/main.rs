@@ -1096,6 +1096,42 @@ mod native_ui {
         });
     }
     #[test]
+    fn assistant_failure_keeps_input_for_manual_entry() {
+        with_window(|worker, view, cx| {
+            let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            click(cx, "nav-2");
+            for error in ["授权失败", "限流", "损坏响应", "请求超时"] {
+                cx.update(|w, cx| {
+                    view.update(cx, |s, cx| {
+                        s.assistant.simulate_failure(error, w, cx);
+                        cx.notify()
+                    })
+                });
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| assert_eq!(s.assistant.message, error));
+                click(cx, "ai-manual");
+                click(cx, "discard");
+                view.read_with(cx, |s, cx| {
+                    assert_eq!(s.assistant.retained_input(cx), "午餐12.99")
+                });
+                assert!(rows().is_empty());
+            }
+            click(cx, "ai-manual");
+            view.update(cx, |s, cx| {
+                s.draft.as_mut().unwrap().set_test_date();
+                cx.notify()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("12.99");
+            click(cx, "review");
+            assert!(rows().is_empty());
+            click(cx, "done");
+            let saved = rows();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].fen, 1299);
+        });
+    }
+    #[test]
     fn assistant_requires_authorization() {
         with_window(|worker, view, cx| {
             click(cx, "nav-2");
