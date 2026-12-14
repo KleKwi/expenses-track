@@ -69,9 +69,36 @@ impl Fields {
         ))
     }
 }
+fn details(merchant: &str, clock: &str) -> Result<(Option<String>, Option<String>), &'static str> {
+    if merchant.chars().count() > 200
+        || merchant.chars().any(char::is_control)
+        || (!merchant.is_empty() && merchant.trim().is_empty())
+    {
+        return Err("商户请填写 1–200 个有效字符，或留空");
+    }
+    if !clock.is_empty() {
+        let mut parts = clock.split(':');
+        if ![24, 60, 60].into_iter().all(|end| {
+            parts.next().is_some_and(|p| {
+                p.len() == 2
+                    && p.bytes().all(|b| b.is_ascii_digit())
+                    && p.parse::<u8>().is_ok_and(|v| v < end)
+            })
+        }) || parts.next().is_some()
+        {
+            return Err("时间请按 24 小时制填写，如 09:30:00，或留空");
+        }
+    }
+    Ok((
+        (!merchant.is_empty()).then(|| merchant.to_owned()),
+        (!clock.is_empty()).then(|| clock.to_owned()),
+    ))
+}
 pub(super) struct Draft {
     amount: Entity<TextInput>,
     note: Entity<TextInput>,
+    merchant: Entity<TextInput>,
+    clock: Entity<TextInput>,
     fields: Fields,
     review_focus: FocusHandle,
     restore: Option<FocusHandle>,
@@ -121,13 +148,13 @@ impl Desktop {
             if s.busy || d.review.is_some() || d.fields.menu.is_some() {
                 return;
             }
-            let (from, to) = if mods.shift {
-                (&d.note, &d.amount)
-            } else {
-                (&d.amount, &d.note)
-            };
-            if from.focus_handle(cx).is_focused(w) {
-                let target = to.focus_handle(cx).downgrade();
+            let inputs = [&d.amount, &d.note, &d.merchant, &d.clock];
+            if let Some(index) = inputs
+                .iter()
+                .position(|input| input.focus_handle(cx).is_focused(w))
+            {
+                let next = (index + if mods.shift { inputs.len() - 1 } else { 1 }) % inputs.len();
+                let target = inputs[next].focus_handle(cx).downgrade();
                 w.defer(cx, move |w, cx| {
                     if let Some(t) = target.upgrade() {
                         w.focus(&t, cx);
@@ -158,6 +185,8 @@ impl Desktop {
             self.draft = Some(Draft {
                 amount,
                 note: cx.new(ime_input),
+                merchant: cx.new(ime_input),
+                clock: cx.new(ime_input),
                 fields: Fields::from_catalog(&self.catalog, None),
                 review_focus: cx.focus_handle(),
                 restore,
@@ -272,6 +301,12 @@ impl Desktop {
             .update(cx, |t, cx| t.set_text(amount.clone(), w, cx));
         d.note
             .update(cx, |t, cx| t.set_text(row.note.clone(), w, cx));
+        d.merchant.update(cx, |t, cx| {
+            t.set_text(row.merchant.clone().unwrap_or_default(), w, cx)
+        });
+        d.clock.update(cx, |t, cx| {
+            t.set_text(row.occurred_time.clone().unwrap_or_default(), w, cx)
+        });
         if deleting {
             d.review = Some(format!(
                 "{} · {} · {} · ¥{}",
@@ -339,6 +374,16 @@ impl Desktop {
                             }
                         }))
                         .child(summary)
+                        .when(!draft.merchant.read(cx).text().is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .truncate()
+                                    .child(format!("商户：{}", draft.merchant.read(cx).text())),
+                            )
+                        })
+                        .when(!draft.clock.read(cx).text().is_empty(), |el| {
+                            el.child(format!("时间：{}", draft.clock.read(cx).text()))
+                        })
                         .child(format!("备注：{}", draft.note.read(cx).text()))
                         .child(if self.preview() {
                             "仅预览，不会保存到账本。".to_string()
@@ -423,12 +468,14 @@ impl Desktop {
                                 let Ok(amount) = Money::parse_yuan(d.amount.read(cx).text()) else {
                                     return;
                                 };
+                                let Ok((merchant, occurred_time)) =
+                                    details(d.merchant.read(cx).text(), d.clock.read(cx).text())
+                                else {
+                                    return;
+                                };
                                 let e = Entry {
-                                    merchant: d.original.as_ref().and_then(|r| r.merchant.clone()),
-                                    occurred_time: d
-                                        .original
-                                        .as_ref()
-                                        .and_then(|r| r.occurred_time.clone()),
+                                    merchant,
+                                    occurred_time,
                                     income: f.income,
                                     day: format!("{y:04}-{m:02}-{day:02}"),
                                     category: f
@@ -563,6 +610,24 @@ impl Desktop {
                     .child(draft.note.clone())
                     .child(
                         div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child("商户（选填）")
+                                    .child(draft.merchant.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(185.))
+                                    .child("时间 HH:MM:SS（选填）")
+                                    .child(draft.clock.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
                             .text_color(rgb(0xb42318))
                             .child(draft.error.unwrap_or("")),
                     ),
@@ -579,7 +644,10 @@ impl Desktop {
                         |this, _, w, cx| {
                             let d = this.draft.as_mut().unwrap();
                             d.fields.menu = None;
-                            match d.fields.summary(d.amount.read(cx).text()) {
+                            match d.fields.summary(d.amount.read(cx).text()).and_then(|s| {
+                                details(d.merchant.read(cx).text(), d.clock.read(cx).text())
+                                    .map(|_| s)
+                            }) {
                                 Ok(summary) => {
                                     d.review = Some(summary);
                                     w.focus(&d.review_focus, cx);
@@ -596,6 +664,14 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Fields, Special};
+    #[test]
+    fn optional_transaction_details() {
+        assert_eq!(super::details("", ""), Ok((None, None)));
+        for bad in ["24:00:00", "00:60:00", "12:34:60", "09:30", "0:00:00"] {
+            assert!(super::details("店", bad).is_err());
+        }
+        assert!(super::details(&"店".repeat(201), "").is_err());
+    }
     #[test]
     fn special_review_preserves_meaning() {
         let mut f = Fields {

@@ -1884,6 +1884,13 @@ mod native_ui {
                 )
             });
             cx.simulate_input(".99");
+            for value in ["", "面馆", "09:05:01"] {
+                cx.simulate_keystrokes("tab");
+                cx.run_until_parked();
+                if !value.is_empty() {
+                    cx.simulate_input(value);
+                }
+            }
             click(cx, "review");
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
@@ -1904,6 +1911,8 @@ mod native_ui {
             assert_eq!(saved.len(), 1);
             assert_eq!(saved[0].fen, 1299);
             assert_eq!(saved[0].note, "早餐");
+            assert_eq!(saved[0].merchant.as_deref(), Some("面馆"));
+            assert_eq!(saved[0].occurred_time.as_deref(), Some("09:05:01"));
             click(cx, "new-entry");
             for (key, note) in [("tab", true), ("shift-tab", false)] {
                 cx.simulate_keystrokes(key);
