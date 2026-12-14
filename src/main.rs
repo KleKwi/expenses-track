@@ -1832,6 +1832,16 @@ mod native_ui {
                     click(cx, "nav-0");
                     click(cx, "nav-1");
                     assert_eq!(cx.debug_bounds("edit-29"), Some(last));
+                    click(cx, "action-0");
+                    assert_eq!(cx.debug_bounds("edit-29"), Some(last));
+                    click(cx, "keyword");
+                    cx.simulate_input("晚饭");
+                    click(cx, "action-0");
+                    view.read_with(cx, |s, _| {
+                        assert_eq!((s.rows.len(), s.applied.page), (28, 0))
+                    });
+                    assert_eq!(cx.debug_bounds("edit-0").unwrap().top(), first.top());
+                    click(cx, "action-1");
                     assert!(
                         last.bottom() <= px(900.) && last.center().y > first.center().y,
                         "{last:?}"
