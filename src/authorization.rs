@@ -34,6 +34,7 @@ impl Target {
 pub enum Purpose {
     Draft,
     ExpenseSummary,
+    Interpretation,
 }
 #[derive(Default)]
 pub struct Session {
@@ -214,6 +215,10 @@ mod tests {
         let permit = |s: &Session| s.authorize(&target(), Draft).unwrap();
         assert!(s.redeem(permit(&s), ExpenseSummary).is_none());
         assert!(s.redeem(permit(&s), Draft).is_some());
+        let query = s.authorize(&target(), ExpenseSummary).unwrap();
+        assert!(s.redeem(query, Interpretation).is_none());
+        let explain = s.authorize(&target(), Interpretation).unwrap();
+        assert!(s.redeem(explain, ExpenseSummary).is_none());
         let old = permit(&s);
         s.enable(target(), "replacement".into()).unwrap();
         assert!(s.redeem(old, Draft).is_none());
