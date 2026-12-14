@@ -267,11 +267,28 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
                         "退款成功" | "已退款" | "已存入零钱"
                     )
                 );
-            let state = classify(&row.fields, id, refund);
-            let manual_only = refund && matches!(state, super::Outcome::Ready(_));
+            let transfer = row.fields.len() == 11
+                && matches!(
+                    (
+                        row.fields[1].trim(),
+                        row.fields[4].trim(),
+                        row.fields[7].trim()
+                    ),
+                    ("零钱充值", "其他" | "不计收支", "充值成功")
+                        | ("零钱提现", "其他" | "不计收支", "提现成功")
+                );
+            let mut state = classify(&row.fields, id, refund || transfer);
+            if transfer && let super::Outcome::Ready(e) = &mut state {
+                e.category.clear();
+            }
+            let manual_only = (refund || transfer) && matches!(state, super::Outcome::Ready(_));
             super::Candidate {
                 manual_only,
-                event: manual_only.then_some(crate::storage::ImportEvent::Refund(None)),
+                event: manual_only.then_some(if transfer {
+                    crate::storage::ImportEvent::Transfer
+                } else {
+                    crate::storage::ImportEvent::Refund(None)
+                }),
                 line: row.line,
                 // The export identifies the user by mutable nickname only.
                 account: "wechat:pay".into(),
@@ -282,7 +299,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
         .collect())
 }
 
-fn classify(fields: &[String], id: &str, refund: bool) -> super::Outcome {
+fn classify(fields: &[String], id: &str, special: bool) -> super::Outcome {
     use super::Outcome::*;
     let [
         time,
@@ -306,7 +323,7 @@ fn classify(fields: &[String], id: &str, refund: bool) -> super::Outcome {
     let income = match (kind.trim(), direction.trim(), status.trim()) {
         ("商户消费" | "扫二维码付款", "支出", "支付成功") => false,
         ("二维码收款", "收入", "已收钱" | "已存入零钱") => true,
-        _ if refund => false,
+        _ if special => false,
         _ => return Review("微信交易类型、方向或状态需核对"),
     };
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -424,6 +441,27 @@ mod tests {
         )
     }
 
+    #[test]
+    fn wallet_movements_need_owner_confirmation() {
+        use super::super::Outcome;
+        for (kind, status) in [("零钱充值", "充值成功"), ("零钱提现", "提现成功")] {
+            let c = decode(&directed("10.00", kind, status, "其他"))
+                .unwrap()
+                .remove(0);
+            assert!(c.manual_only && c.event == Some(crate::storage::ImportEvent::Transfer));
+            assert!(matches!(c.state,Outcome::Ready(e) if e.category.is_empty() && e.fen==1000));
+        }
+        for (kind, status) in [
+            ("转账", "已收钱"),
+            ("零钱提现", "处理中"),
+            ("零钱充值", "提现成功"),
+        ] {
+            let c = decode(&directed("10.00", kind, status, "其他"))
+                .unwrap()
+                .remove(0);
+            assert!(c.event.is_none() && matches!(c.state, Outcome::Review(_)));
+        }
+    }
     #[test]
     fn separate_refund_requires_review_not_original_charge() {
         use super::super::Outcome;
