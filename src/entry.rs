@@ -106,6 +106,11 @@ impl Desktop {
         if self.busy || self.draft.is_some() || self.preview() {
             return;
         }
+        if row.special.is_some() && !deleting {
+            self.status = "暂不支持编辑退款或内部转账".into();
+            cx.notify();
+            return;
+        }
         self.fill_entry(&row.entry, Some(row), deleting, w, cx);
     }
     pub(super) fn open_ai_draft(
@@ -132,7 +137,12 @@ impl Desktop {
             income: row.income,
             ..Fields::from_catalog(&self.catalog, original)
         };
-        let Some(category) = fields.categories().iter().position(|x| *x == row.category) else {
+        let Some(category) = fields
+            .categories()
+            .iter()
+            .position(|x| *x == row.category)
+            .or_else(|| deleting.then_some(0))
+        else {
             self.status = "无法识别原分类".into();
             cx.notify();
             return;
@@ -163,7 +173,9 @@ impl Desktop {
             d.review = Some(format!(
                 "{} · {} · {} · ¥{}",
                 row.day,
-                if row.income { "收入" } else { "支出" },
+                original
+                    .and_then(|r| r.special.as_ref())
+                    .map_or(if row.income { "收入" } else { "支出" }, |s| s.label()),
                 row.category,
                 amount
             ));
@@ -449,6 +461,7 @@ mod tests {
             .collect(),
         };
         let row = Row {
+            special: None,
             id: "row".into(),
             version: 1,
             entry: Entry {

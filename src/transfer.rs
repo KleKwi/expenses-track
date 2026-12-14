@@ -68,7 +68,7 @@ impl Ledger {
         }
         let mut q = tx
             .prepare(&format!(
-                "SELECT e.id,occurred_day,kind,amount_fen,name,note,
+                "SELECT e.id,occurred_day,kind,amount_fen,coalesce(name,''),note,
              (SELECT account FROM import_rows WHERE entry_id=e.id),
              (SELECT external_id FROM import_rows WHERE entry_id=e.id)
              {FILTER_BASE} ORDER BY occurred_day DESC,e.id DESC"
@@ -91,10 +91,10 @@ impl Ledger {
                     text(&account),
                     text(&external),
                     r.get(1)?,
-                    if r.get::<_, String>(2)? == "income" {
-                        "收入"
-                    } else {
-                        "支出"
+                    match r.get::<_, String>(2)?.as_str() {
+                        "income" => "收入",
+                        "expense" => "支出",
+                        _ => "不支持的事件",
                     }
                     .to_owned(),
                     format!("{}.{:02}", fen / 100, fen % 100),
@@ -110,6 +110,9 @@ impl Ledger {
         csv.write_record(HEADER).map_err(|_| "导出表头失败")?;
         for row in rows {
             let row = row.map_err(sql_error)?;
+            if row[4] == "不支持的事件" {
+                return Err("当前导出格式无法保留退款或内部转账，请缩小导出范围".into());
+            }
             count += 1;
             if count >= MAX_ROWS || csv.get_ref().len() > MAX_BYTES {
                 return Err("导出超过回导上限，请缩小范围".into());

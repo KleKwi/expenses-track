@@ -361,11 +361,14 @@ impl Desktop {
                                     "{}　{}　{}　{}",
                                     e.day,
                                     e.category,
-                                    yuan(if e.income {
-                                        e.fen as i128
-                                    } else {
-                                        -(e.fen as i128)
-                                    }),
+                                    format!(
+                                        "{} {}",
+                                        e.special
+                                            .as_ref()
+                                            .map_or(if e.income { "+" } else { "−" }, |s| s
+                                                .label()),
+                                        yuan(e.fen as i128)
+                                    ),
                                     e.note
                                 ))
                             })),
@@ -673,7 +676,7 @@ impl Render for Desktop {
                                             .child(div().flex_1().truncate().child(e.note.clone()))
                                             .child(format!(
                                                 "{} ¥{}.{:02}",
-                                                if e.income { "+" } else { "−" },
+e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
                                                 e.fen / 100,
                                                 e.fen % 100
                                             ))

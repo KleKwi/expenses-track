@@ -141,7 +141,21 @@ pub struct Entry {
     pub note: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Special {
+    Refund(Option<String>),
+    Transfer,
+}
+impl Special {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Refund(_) => "退款",
+            Self::Transfer => "内部转账",
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
+    pub special: Option<Special>,
     pub id: String,
     pub version: i64,
     pub entry: Entry,
@@ -155,6 +169,7 @@ impl std::ops::Deref for Row {
 #[derive(Clone)]
 pub enum Change {
     Create(String, Entry),
+    CreateSpecial(String, Entry, Special),
     Replace(Row, Entry),
     Delete(Row),
 }
@@ -162,6 +177,9 @@ impl Ledger {
     fn apply(&mut self, change: Change) -> std::result::Result<(), Failure> {
         match change {
             Change::Create(id, e) => self.save(&id, &e).map_err(|_| Failure::Write),
+            Change::CreateSpecial(id, e, event) => self
+                .save_event(&id, &e, Some(&event))
+                .map_err(|_| Failure::Write),
             Change::Replace(row, e) => self.modify(&row, Some(&e)),
             Change::Delete(row) => self.modify(&row, None),
         }
@@ -176,11 +194,11 @@ impl Ledger {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| Failure::Write)?;
         let changed=if let Some(e)=replacement {
-            let kind=if e.income{"income"}else{"expense"};
+let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::Write)?;
             tx.execute("UPDATE entries SET kind=?3, amount_fen=?4, occurred_day=?5, note=?6,
-                category_id=(SELECT id FROM categories WHERE direction=?3 AND name=?7 AND (active=1 OR categories.id=entries.category_id)),
+                category_id=(SELECT id FROM categories WHERE direction=CASE WHEN ?3='income' THEN 'income' ELSE 'expense' END AND name=?7 AND (active=1 OR categories.id=entries.category_id)),
                 version=version+1,updated_at=CURRENT_TIMESTAMP
-                WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version,kind,e.fen,e.day,e.note,e.category])
+                WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version,kind,e.fen,e.day,e.note,category])
         }else{
             tx.execute("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,version=version+1
                 WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version])
@@ -193,19 +211,22 @@ impl Ledger {
         tx.commit().map_err(|_| Failure::Write)
     }
     fn save(&mut self, id: &str, e: &Entry) -> rusqlite::Result<()> {
+        self.save_event(id, e, None)
+    }
+    fn save_event(&mut self, id: &str, e: &Entry, event: Option<&Special>) -> rusqlite::Result<()> {
         use rusqlite::OptionalExtension;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let kind = if e.income { "income" } else { "expense" };
-        let args = params![id, kind, e.fen, e.day, e.category, e.note];
-        let same=tx.query_row("SELECT kind=?2 AND amount_fen=?3 AND occurred_day=?4 AND name=?5 AND note=?6 FROM operations o JOIN entries e ON e.id=o.result_id JOIN categories c ON c.id=e.category_id WHERE operation_id=?1",args,|r|r.get::<_,bool>(0)).optional()?;
+        let (kind, original, category) = event_fields(e, event)?;
+        let args = params![id, kind, e.fen, e.day, category, e.note, original];
+        let same=tx.query_row("SELECT kind=?2 AND amount_fen=?3 AND occurred_day=?4 AND name IS ?5 AND note=?6 AND original_id IS ?7 FROM operations o JOIN entries e ON e.id=o.result_id LEFT JOIN categories c ON c.id=e.category_id WHERE operation_id=?1",args,|r|r.get::<_,bool>(0)).optional()?;
         match same {
             Some(true) => return Ok(()),
             Some(false) => return Err(rusqlite::Error::InvalidQuery),
             None => {}
         }
-        tx.execute("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note) VALUES(?1,?2,?3,?4,(SELECT id FROM categories WHERE direction=?2 AND name=?5 AND active=1),?6)",args)?;
+        tx.execute("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,original_id) VALUES(?1,?2,?3,?4,(SELECT id FROM categories WHERE direction=CASE WHEN ?2='income' THEN 'income' ELSE 'expense' END AND name=?5 AND active=1),?6,?7)",args)?;
         tx.execute(
             "INSERT INTO operations(operation_id,result_id) VALUES(?1,?1)",
             [id],
@@ -245,8 +266,9 @@ impl Ledger {
             f.keyword
         ];
         {
-            let mut totals =
-                tx.prepare(&format!("SELECT kind,amount_fen,name,occurred_day {base}"))?;
+            let mut totals = tx.prepare(&format!(
+                "SELECT kind,amount_fen,coalesce(name,''),occurred_day {base}"
+            ))?;
             let mut cursor = totals.query(args)?;
             while let Some(row) = cursor.next()? {
                 result.record(
@@ -260,10 +282,15 @@ impl Ledger {
         result.page = f.page.min(result.pages() - 1);
         {
             let offset = result.page * PAGE_SIZE;
-            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,name,amount_fen,note,e.id,e.version {base} ORDER BY occurred_day DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
+            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id {base} ORDER BY occurred_day DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
             result.rows = q
                 .query_map(args, |r| {
                     Ok(Row {
+                        special: match r.get::<_, String>(7)?.as_str() {
+                            "refund" => Some(Special::Refund(r.get(8)?)),
+                            "transfer" => Some(Special::Transfer),
+                            _ => None,
+                        },
                         id: r.get(5)?,
                         version: r.get(6)?,
                         entry: Entry {
@@ -281,9 +308,26 @@ impl Ledger {
         Ok(result)
     }
 }
+fn event_fields<'a>(
+    e: &'a Entry,
+    event: Option<&'a Special>,
+) -> rusqlite::Result<(&'static str, Option<&'a str>, Option<&'a str>)> {
+    if e.income && event.is_some() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(match event {
+        Some(Special::Transfer) => ("transfer", None, None),
+        Some(Special::Refund(id)) => ("refund", id.as_deref(), Some(e.category.as_str())),
+        None => (
+            if e.income { "income" } else { "expense" },
+            None,
+            Some(e.category.as_str()),
+        ),
+    })
+}
 const FILTER_BASE: &str =
-    "FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
-AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (kind='income')=?3)
+    "FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
+AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (?3=1 AND kind='income') OR (?3=0 AND kind IN ('expense','refund')))
 AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
 const PAGE_SIZE: usize = 30;
 #[derive(Clone, Default)]
@@ -538,6 +582,7 @@ mod tests {
         assert_eq!(
             worker.request(None).unwrap().recv().unwrap().unwrap().rows,
             vec![Row {
+                special: None,
                 id: "a".into(),
                 version: 1,
                 entry: e
@@ -569,6 +614,7 @@ mod tests {
                     .unwrap()
                     .rows,
                 vec![Row {
+                    special: None,
                     id: "test-1".into(),
                     version: 1,
                     entry: entry.clone()
@@ -599,6 +645,7 @@ mod tests {
                 .unwrap()
                 .rows,
             vec![Row {
+                special: None,
                 id: "test-1".into(),
                 version: 1,
                 entry
@@ -779,6 +826,50 @@ mod tests {
         );
         w.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn special_event_roundtrip() {
+        let p = temp();
+        let mut db = Ledger::open(&p).unwrap();
+        let mut e = Entry {
+            income: false,
+            day: "2026-11-01".into(),
+            category: "餐饮".into(),
+            fen: 10000,
+            note: String::new(),
+        };
+        db.save("p", &e).unwrap();
+        e.fen = 3000;
+        let refund =
+            Change::CreateSpecial("r".into(), e.clone(), Special::Refund(Some("p".into())));
+        db.apply(refund.clone()).unwrap();
+        db.apply(refund).unwrap();
+        db.apply(Change::CreateSpecial(
+            "t".into(),
+            e.clone(),
+            Special::Transfer,
+        ))
+        .unwrap();
+        assert_eq!(db.revision().unwrap(), 3);
+        drop(db);
+        let mut db = Ledger::open(&p).unwrap();
+        let all = db.search(&Filter::default()).unwrap();
+        assert_eq!((all.count, all.expense, all.transfers), (3, 7000, 3000));
+        let f = Filter {
+            income: Some(false),
+            ..Default::default()
+        };
+        let m = db.search(&f).unwrap();
+        assert_eq!(m.count, 2);
+        let r = m.rows.iter().find(|r| r.id == "r").unwrap();
+        assert_eq!(r.special, Some(Special::Refund(Some("p".into()))));
+        e.fen = 10001;
+        assert!(db.modify(r, Some(&e)).is_err());
+        e.fen = 4000;
+        db.modify(r, Some(&e)).unwrap();
+        assert_eq!(db.search(&f).unwrap().expense, 6000);
+        drop(db);
+        std::fs::remove_file(p).unwrap();
     }
     #[test]
     fn migrate_v2_linked_refund_invariants() {
