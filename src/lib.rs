@@ -3,6 +3,7 @@ pub mod authorization;
 pub mod draft;
 pub mod import;
 pub mod money;
+pub mod question;
 pub mod storage;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
