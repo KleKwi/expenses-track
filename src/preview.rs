@@ -103,12 +103,22 @@ impl Worker {
     }
 }
 impl Ledger {
-    fn preview(&mut self, rows: Vec<Candidate>) -> rusqlite::Result<Preview> {
+    pub(super) fn preview(&mut self, rows: Vec<Candidate>) -> rusqlite::Result<Preview> {
         let tx = self.0.transaction()?;
         let (id, revision) = tx.query_row(
             "SELECT lower(hex(randomblob(16))),revision FROM ledger_meta WHERE singleton=1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let categories: HashSet<_> = super::categories::read(&tx)?
+            .items
+            .into_iter()
+            .filter(|c| c.active)
+            .map(|c| (c.income, c.name))
+            .collect();
+        let mut local = tx.prepare(
+            "SELECT e.id,kind='income',occurred_day,name,amount_fen,note
+            FROM entries e JOIN categories c ON c.id=e.category_id WHERE e.id=?1",
         )?;
         let mut keys = HashSet::new();
         let mut original = HashMap::new();
@@ -120,7 +130,12 @@ impl Ledger {
                 lines.insert(c.line, e);
                 keys.insert((e.day.clone(), e.income, e.fen));
                 if !c.account.is_empty() && !c.external_id.is_empty() {
-                    let mut cursor = q.query([&c.account, &c.external_id])?;
+                    // Include tombstones: a merge must never resurrect a deleted entry.
+                    let mut cursor = if c.account == super::transfer::LOCAL {
+                        local.query([&c.external_id])?
+                    } else {
+                        q.query([&c.account, &c.external_id])?
+                    };
                     if let Some(r) = cursor.next()? {
                         original
                             .insert((c.account.as_str(), c.external_id.as_str()), read_peer(r)?);
@@ -156,7 +171,15 @@ impl Ledger {
             .iter()
             .zip(decisions)
             .map(|(c, d)| {
+                let unavailable = matches!(&c.state, Outcome::Ready(e)
+                    if !categories.contains(&(e.income, e.category.clone())));
                 let (status, reason, peer, selected) = match d {
+                    Decision::New | Decision::Possible(_) if unavailable => (
+                        Status::Review,
+                        "分类不存在或已停用，请先添加或启用分类",
+                        None,
+                        None,
+                    ),
                     Decision::New => (Status::New, "", None, Some(true)),
                     Decision::Possible(p) => (Status::Possible, "疑似重复", Some(p), None),
                     Decision::Conflict(p) => (Status::Conflict, "编号冲突", Some(p), None),

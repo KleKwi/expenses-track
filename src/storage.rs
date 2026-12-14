@@ -55,8 +55,11 @@ mod history;
 pub use history::History;
 #[path = "preview.rs"]
 mod preview;
+#[path = "transfer.rs"]
+mod transfer;
 pub use batch::{Batch, Posting, Receipt};
 pub use preview::{Item, Preview, Status, Totals};
+pub use transfer::decode_export;
 pub struct Ledger(Connection);
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
@@ -202,7 +205,7 @@ impl Ledger {
             ..Default::default()
         };
         let f = if let Some(offset) = f.month_offset {
-            let (start,end):(String,String)=tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            let (start, end) = month_range(&tx, offset)?;
             result.range = Some((start.clone(), end.clone()));
             monthly = Filter::default();
             monthly.start = Some(start);
@@ -211,9 +214,7 @@ impl Ledger {
         } else {
             f
         };
-        let base = "FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
-AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (kind='income')=?3)
-AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
+        let base = FILTER_BASE;
         let args = params![
             f.start.as_deref().unwrap_or("0001-01-01"),
             f.end.as_deref().unwrap_or("9999-12-31"),
@@ -268,6 +269,10 @@ AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
         Ok(result)
     }
 }
+const FILTER_BASE: &str =
+    "FROM entries e JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
+AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (kind='income')=?3)
+AND (?4 IS NULL OR name=?4) AND instr(lower(note),lower(?5))>0";
 const PAGE_SIZE: usize = 30;
 #[derive(Clone, Default)]
 pub struct Filter {
@@ -292,6 +297,9 @@ pub struct Matches {
     pub page: usize,
     pub income: i128,
     pub expense: i128,
+}
+fn month_range(tx: &Connection, offset: i32) -> rusqlite::Result<(String, String)> {
+    tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?)))
 }
 impl Matches {
     pub fn pages(&self) -> usize {

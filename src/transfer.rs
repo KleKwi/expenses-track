@@ -1,0 +1,281 @@
+//! Versioned, bounded CSV exchange. The file contains no operation receipts or tombstones.
+use super::{Entry, FILTER_BASE, Filter, Ledger, Receiver, Result, Worker, month_range};
+use crate::import::{Candidate, MAX_BYTES, MAX_ROWS, Outcome, read_csv, valid_day};
+use crate::money::Money;
+use rusqlite::params;
+use std::{fs::File, io::Write, path::PathBuf};
+
+// Native template account values are trimmed, so this namespace cannot collide with them.
+pub(super) const LOCAL: &str = " expenses-track/local-v1";
+const HEADER: [&str; 8] = [
+    "expenses-track-v1",
+    "账户标识",
+    "交易号",
+    "日期",
+    "收支",
+    "金额（元）",
+    "分类",
+    "备注",
+];
+
+impl Worker {
+    pub fn export_csv(&self, path: PathBuf, filter: Filter) -> Result<Receiver<Result<usize>>> {
+        self.with_ledger(move |db| {
+            let (bytes, count) = db.encode_csv(filter)?;
+            let mut file =
+                File::create_new(&path).map_err(|_| "无法创建导出文件，请选择未占用的新文件名")?;
+            if file
+                .write_all(&bytes)
+                .and_then(|_| file.sync_all())
+                .is_err()
+            {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                return Err("导出写入失败，请检查磁盘空间和权限".into());
+            }
+            Ok(count)
+        })
+    }
+}
+
+// Always mark untrusted strings as text, even leading whitespace, quotes and long numeric IDs.
+fn text(value: &str) -> String {
+    format!("'{value}")
+}
+fn untext(value: &str) -> Result<String> {
+    value
+        .strip_prefix('\'')
+        .map(str::to_owned)
+        .ok_or_else(|| "导出文本标记缺失".into())
+}
+
+impl Ledger {
+    fn encode_csv(&mut self, mut f: Filter) -> Result<(Vec<u8>, usize)> {
+        let sql_error = |_: rusqlite::Error| "读取导出范围失败";
+        let tx = self.0.transaction().map_err(sql_error)?;
+        if let Some(offset) = f.month_offset {
+            let (start, end) = month_range(&tx, offset).map_err(sql_error)?;
+            f = Filter {
+                start: Some(start),
+                end: Some(end),
+                ..Default::default()
+            };
+        }
+        let start = f.start.as_deref().unwrap_or("0001-01-01");
+        let end = f.end.as_deref().unwrap_or("9999-12-31");
+        if !valid_day(start) || !valid_day(end) || start > end {
+            return Err("导出日期范围无效".into());
+        }
+        let mut q = tx
+            .prepare(&format!(
+                "SELECT e.id,occurred_day,kind,amount_fen,name,note,
+             (SELECT account FROM import_rows WHERE entry_id=e.id),
+             (SELECT external_id FROM import_rows WHERE entry_id=e.id)
+             {FILTER_BASE} ORDER BY occurred_day DESC,e.id DESC"
+            ))
+            .map_err(sql_error)?;
+        let rows = q
+            .query_map(params![start, end, f.income, f.category, f.keyword], |r| {
+                let id: String = r.get(0)?;
+                let account = r.get::<_, Option<String>>(6)?.unwrap_or_default();
+                let external = r.get::<_, Option<String>>(7)?.unwrap_or_default();
+                let (source, account, external) =
+                    if account.is_empty() || external.is_empty() || account == LOCAL {
+                        ("local", String::new(), id)
+                    } else {
+                        ("source", account, external)
+                    };
+                let fen: i64 = r.get(3)?;
+                Ok([
+                    source.to_owned(),
+                    text(&account),
+                    text(&external),
+                    r.get(1)?,
+                    if r.get::<_, String>(2)? == "income" {
+                        "收入"
+                    } else {
+                        "支出"
+                    }
+                    .to_owned(),
+                    format!("{}.{:02}", fen / 100, fen % 100),
+                    text(&r.get::<_, String>(4)?),
+                    text(&r.get::<_, String>(5)?),
+                ])
+            })
+            .map_err(sql_error)?;
+        let mut csv = csv::WriterBuilder::new()
+            .terminator(csv::Terminator::CRLF)
+            .from_writer(vec![0xef, 0xbb, 0xbf]);
+        let mut count = 0;
+        csv.write_record(HEADER).map_err(|_| "导出表头失败")?;
+        for row in rows {
+            let row = row.map_err(sql_error)?;
+            count += 1;
+            if count >= MAX_ROWS || csv.get_ref().len() > MAX_BYTES {
+                return Err("导出超过回导上限，请缩小范围".into());
+            }
+            csv.write_record(row).map_err(|_| "导出记录失败")?;
+        }
+        let bytes = csv.into_inner().map_err(|_| "导出编码失败")?;
+        // Check byte/field limits including the BOM and text escapes before touching disk.
+        decode_export(&bytes)?;
+        Ok((bytes, count))
+    }
+}
+
+pub fn decode_export(bytes: &[u8]) -> Result<Vec<Candidate>> {
+    let mut rows = read_csv(bytes)?.into_iter();
+    if rows.next().is_none_or(|r| r.fields != HEADER) {
+        return Err("导出文件版本或表头错误".into());
+    }
+    rows.map(|row| {
+        let [source, account, id, day, kind, amount, category, note] = row.fields.as_slice() else {
+            return Err("导出文件列数错误".into());
+        };
+        let account = untext(account)?;
+        let external_id = untext(id)?;
+        let account = match source.as_str() {
+            "local" if account.is_empty() => LOCAL.into(),
+            "source" if !account.trim().is_empty() && account != LOCAL => account,
+            _ => return Err("导出记录来源无效".into()),
+        };
+        if external_id.trim().is_empty() || !valid_day(day) {
+            return Err("导出记录编号或日期无效".into());
+        }
+        let income = match kind.as_str() {
+            "收入" => true,
+            "支出" => false,
+            _ => return Err("导出记录收支无效".into()),
+        };
+        Ok(Candidate {
+            line: row.line,
+            account,
+            external_id,
+            state: Outcome::Ready(Entry {
+                day: day.clone(),
+                income,
+                fen: Money::parse_yuan(amount)?.fen(),
+                category: untext(category)?,
+                note: untext(note)?,
+            }),
+        })
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Batch, Posting, Status};
+    use super::*;
+
+    fn fixture(fen: i64, day: &str) -> Entry {
+        Entry {
+            income: false,
+            day: day.into(),
+            category: "交通".into(),
+            fen,
+            note: " \t=1+2,\"\r\n'原文".into(),
+        }
+    }
+
+    #[test]
+    fn inclusive_unpaged_export_merges_platform_and_local_identities() {
+        let a = super::super::tests::temp();
+        let b = super::super::tests::temp();
+        let mut source = Ledger::open(&a).unwrap();
+        let mut target = Ledger::open(&b).unwrap();
+        for i in 1..=31 {
+            source
+                .save(&format!("manual-{i}"), &fixture(i, "2024-02-01"))
+                .unwrap();
+        }
+        source.save("outside", &fixture(40, "2024-03-01")).unwrap();
+        source
+            .post_batch(&Batch {
+                id: "batch".into(),
+                revision: source.revision().unwrap(),
+                rows: vec![Posting {
+                    line: 1,
+                    account: "@source".into(),
+                    external_id: "+000123".into(),
+                    action: Ok(fixture(i64::MAX, "2024-02-29")),
+                }],
+            })
+            .unwrap();
+        let filter = Filter {
+            start: Some("2024-02-01".into()),
+            end: Some("2024-02-29".into()),
+            page: 3,
+            ..Default::default()
+        };
+        let (bytes, count) = source.encode_csv(filter).unwrap();
+        assert_eq!(count, 32);
+        assert!(bytes.starts_with(b"\xef\xbb\xbfexpenses-track-v1,"));
+        let raw = read_csv(&bytes[..]).unwrap();
+        assert_eq!(raw[1].fields[1], "'@source");
+        assert_eq!(raw[1].fields[2], "'+000123");
+        assert!(raw[1].fields[7].starts_with("' \t="));
+        let load = || decode_export(&bytes).unwrap();
+        let existing = |db: &mut Ledger| {
+            let p = db.preview(load()).unwrap();
+            assert!(p.items.iter().all(|i| i.status == Status::Existing));
+            assert!(p.batch().is_err());
+        };
+        existing(&mut source);
+        let p = target.preview(load()).unwrap();
+        assert_eq!(p.totals().count, 32);
+        target.post_batch(&p.batch().unwrap()).unwrap();
+        existing(&mut target);
+        let (again, _) = target.encode_csv(Filter::default()).unwrap();
+        assert_eq!(again, bytes);
+        let mut modified = load();
+        for row in &mut modified {
+            if let Outcome::Ready(e) = &mut row.state {
+                e.fen = 500;
+            }
+        }
+        let mut conflict = target.preview(modified).unwrap();
+        assert!(conflict.items.iter().all(|i| i.status == Status::Conflict));
+        assert!(conflict.choose(0, true).is_err());
+        assert_eq!(target.encode_csv(Filter::default()).unwrap().0, bytes);
+        drop((source, target));
+        for path in [a, b] {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn no_overwrite_and_unavailable_categories_need_review() {
+        let path = super::super::tests::temp();
+        let file = path.with_extension("csv");
+        let w = Worker::start(path.clone()).unwrap();
+        let export = || {
+            w.export_csv(file.clone(), Filter::default())
+                .unwrap()
+                .recv()
+                .unwrap()
+        };
+        assert_eq!(export().unwrap(), 0);
+        assert!(export().is_err());
+        assert!(
+            decode_export(&std::fs::read(&file).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        w.shutdown().unwrap();
+        let mut db = Ledger::open(&path).unwrap();
+        db.save("one", &fixture(1, "2024-02-01")).unwrap();
+        let (data, _) = db.encode_csv(Filter::default()).unwrap();
+        db.0.execute("UPDATE categories SET active=0 WHERE name='交通'", [])
+            .unwrap();
+        let mut rows = decode_export(&data).unwrap();
+        rows[0].external_id = "another".into();
+        let mut preview = db.preview(rows).unwrap();
+        assert_eq!(preview.items[0].status, Status::Review);
+        assert!(preview.choose(0, true).is_err());
+        drop(db);
+        for p in [file, path.with_extension("lock"), path] {
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+}

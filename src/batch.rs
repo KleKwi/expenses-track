@@ -96,17 +96,22 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
         "INSERT INTO import_batches(id,template,base_revision) VALUES(?1,'ledger-v1',?2)",
         params![b.id, b.revision],
     )?;
-    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin) VALUES(lower(hex(randomblob(16))),?1,?2,?3,(SELECT id FROM categories WHERE direction=?1 AND name=?4 AND active=1),?5,'import') RETURNING id")?;
+    let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=?1 AND name=?4 AND active=1),?5,'import') RETURNING id")?;
     let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10)")?;
     let mut skip=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES(?1,?2,?3,?4,?5)")?;
     for p in &b.rows {
         match &p.action {
             Ok(e) => {
                 let kind = if e.income { "income" } else { "expense" };
-                let id: String = entry
-                    .query_row(params![kind, e.fen, e.day, e.category, e.note], |r| {
-                        r.get(0)
-                    })?;
+                // Reuse the local ID, with the primary key as a transactional last defence.
+                let local = (p.account == super::transfer::LOCAL).then_some(&p.external_id);
+                if local.is_some() && p.external_id.trim().is_empty() {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                let id: String = entry.query_row(
+                    params![kind, e.fen, e.day, e.category, e.note, local],
+                    |r| r.get(0),
+                )?;
                 snapshot.execute(params![
                     b.id,
                     p.line,
