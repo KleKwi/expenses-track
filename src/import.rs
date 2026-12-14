@@ -2,7 +2,7 @@
 #[path = "xlsx.rs"]
 mod xlsx;
 use std::io::Read;
-pub use xlsx::check_xlsx;
+pub use xlsx::{check_xlsx, read_xlsx};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_ROWS: usize = 50000;
 pub const MAX_COLUMNS: usize = 64;
