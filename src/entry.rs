@@ -3,7 +3,7 @@ use expenses_track::money::Money;
 use gpui::{prelude::*, *};
 use gpui_widgets::{DatePicker, Modal, Select, TextInput};
 
-use expenses_track::storage::{Change, EXPENSE, Entry, INCOME, Row};
+use expenses_track::storage::{Catalog, Change, Entry, Row};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Date,
@@ -11,6 +11,7 @@ enum Menu {
 }
 #[derive(Default)]
 struct Fields {
+    choices: [Vec<String>; 2],
     income: bool,
     category: usize,
     date: Option<(i32, u32, u32)>,
@@ -18,8 +19,17 @@ struct Fields {
     menu: Option<Menu>,
 }
 impl Fields {
-    fn categories(&self) -> &'static [&'static str] {
-        if self.income { INCOME } else { EXPENSE }
+    fn from_catalog(catalog: &Catalog, original: Option<&Row>) -> Self {
+        let mut f = Self::default();
+        for c in &catalog.items {
+            if c.active || original.is_some_and(|r| r.income == c.income && r.category == c.name) {
+                f.choices[c.income as usize].push(c.name.clone());
+            }
+        }
+        f
+    }
+    fn categories(&self) -> &[String] {
+        &self.choices[self.income as usize]
     }
     fn switch(&mut self, income: bool) {
         if self.income != income {
@@ -67,7 +77,7 @@ impl Desktop {
             self.draft = Some(Draft {
                 amount,
                 note: cx.new(ime_input),
-                fields: Fields::default(),
+                fields: Fields::from_catalog(&self.catalog, None),
                 restore,
                 error: None,
                 review: None,
@@ -120,7 +130,7 @@ impl Desktop {
     ) {
         let mut fields = Fields {
             income: row.income,
-            ..Default::default()
+            ..Fields::from_catalog(&self.catalog, original)
         };
         let Some(category) = fields.categories().iter().position(|x| *x == row.category) else {
             self.status = "无法识别原分类".into();
@@ -304,7 +314,7 @@ impl Desktop {
                                 let e = Entry {
                                     income: f.income,
                                     day: format!("{y:04}-{m:02}-{day:02}"),
-                                    category: f.categories()[f.category].into(),
+                                    category: f.categories()[f.category].clone(),
                                     fen: amount.fen(),
                                     note: d.note.read(cx).text().to_owned(),
                                 };
@@ -352,7 +362,7 @@ impl Desktop {
                 f.menu = None;
                 cx.notify()
             }));
-        let category = Select::new("entry-category", f.categories().iter().copied(), f.category)
+        let category = Select::new("entry-category", f.categories().iter().cloned(), f.category)
             .open(f.menu == Some(Menu::Category))
             .on_open_change(cx.listener(|this, open: &bool, _, cx| {
                 let f = &mut this.draft.as_mut().unwrap().fields;
@@ -419,9 +429,47 @@ impl Desktop {
 mod tests {
     use super::Fields;
     #[test]
+    fn catalog_only_retains_inactive_choice_for_its_original_row() {
+        use expenses_track::storage::{Catalog, Category, Entry, Row};
+        let catalog = Catalog {
+            revision: 1,
+            items: [
+                ("猫粮", true, false),
+                ("旧分类", false, false),
+                ("旧分类", false, true),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, active, income))| Category {
+                id: i.to_string(),
+                name: name.into(),
+                active,
+                income,
+            })
+            .collect(),
+        };
+        let row = Row {
+            id: "row".into(),
+            version: 1,
+            entry: Entry {
+                income: false,
+                category: "旧分类".into(),
+                day: "2026-02-01".into(),
+                fen: 1,
+                note: String::new(),
+            },
+        };
+        assert_eq!(Fields::from_catalog(&catalog, None).categories(), ["猫粮"]);
+        let mut edit = Fields::from_catalog(&catalog, Some(&row));
+        assert_eq!(edit.categories(), ["猫粮", "旧分类"]);
+        edit.switch(true);
+        assert!(edit.categories().is_empty());
+    }
+    #[test]
     fn changing_direction_resets_incompatible_category() {
         let mut f = Fields {
             category: 6,
+            choices: [vec![], vec!["工资".into()]],
             date: Some((2026, 12, 14)),
             ..Default::default()
         };
@@ -434,6 +482,7 @@ mod tests {
     #[test]
     fn review_requires_date_and_exact_amount() {
         let mut f = Fields::default();
+        f.choices[0].push("餐饮".into());
         assert!(f.summary("1").is_err());
         f.date = Some((2026, 1, 2));
         assert!(f.summary("1.001").is_err());

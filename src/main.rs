@@ -25,8 +25,8 @@ mod tests {
         );
     }
 }
+use expenses_track::storage::{Catalog, Filter};
 use expenses_track::storage::{Change, Failure, Row, Worker};
-use expenses_track::storage::{EXPENSE, Filter, INCOME};
 use gpui_widgets::{DatePicker, Select, TextInput};
 struct Filters {
     keyword: Entity<TextInput>,
@@ -49,6 +49,7 @@ impl Filters {
     }
 }
 struct Desktop {
+    catalog: Catalog,
     settings: settings::Settings,
     assistant: assistant::Assistant,
     import_page: import_page::ImportPage,
@@ -111,6 +112,9 @@ impl Desktop {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
+                if let Ok(Ok(m)) = &result {
+                    this.catalog = m.catalog.clone();
+                }
                 if details {
                     if this.page != Page::Assistant {
                         cx.notify();
@@ -365,13 +369,18 @@ impl Desktop {
                 ))
             })
     }
-    fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
-        let mut cats = vec!["全部分类"];
-        for &name in EXPENSE.iter().chain(INCOME) {
-            if !cats.contains(&name) {
-                cats.push(name)
+    fn category_names(&self) -> Vec<String> {
+        let mut cats = Vec::new();
+        for c in &self.catalog.items {
+            if !cats.contains(&c.name) {
+                cats.push(c.name.clone())
             }
         }
+        cats
+    }
+    fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
+        let mut cats = self.category_names();
+        cats.insert(0, "全部分类".into());
         let f = &self.filters;
         let mut bar = div().flex().flex_wrap().gap_2().items_center();
         for i in 0..2 {
@@ -404,7 +413,11 @@ impl Desktop {
             );
         }
         for (i, labels, index) in [
-            (2, vec!["全部收支", "支出", "收入"], f.kind),
+            (
+                2,
+                vec!["全部收支".to_owned(), "支出".into(), "收入".into()],
+                f.kind,
+            ),
             (3, cats.clone(), f.category),
         ] {
             let select = Select::new(if i == 2 { "kind" } else { "category" }, labels, index)
@@ -756,6 +769,7 @@ mod native_ui {
                     filters: Filters::new(cx),
                     applied: Filter::default(),
                     pages: 1,
+                    catalog: Default::default(),
                     busy: false,
                     uncertain: false,
                     status: String::new(),
@@ -1272,7 +1286,7 @@ fn main() {
                 cx.new(move |cx| {
                     let mut ui = Desktop {
                         worker,
-                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),pages:1,
+                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {

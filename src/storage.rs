@@ -195,8 +195,10 @@ impl Ledger {
     fn search(&self, f: &Filter) -> rusqlite::Result<Matches> {
         let tx = self.0.unchecked_transaction()?;
         let mut monthly;
+        let catalog = categories::read(&tx)?;
         let mut result = Matches {
-            revision: self.revision()?,
+            revision: catalog.revision,
+            catalog,
             ..Default::default()
         };
         let f = if let Some(offset) = f.month_offset {
@@ -279,6 +281,7 @@ pub struct Filter {
 }
 #[derive(Default, Debug)]
 pub struct Matches {
+    pub catalog: Catalog,
     pub revision: i64,
     pub category_counts: std::collections::BTreeMap<String, usize>,
     pub range: Option<(String, String)>,

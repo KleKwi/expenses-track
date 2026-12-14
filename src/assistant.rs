@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use expenses_track::{
     question::{self, Metric},
-    storage::{EXPENSE, Filter, Worker},
+    storage::{Filter, Worker},
 };
 struct Answer {
     revision: i64,
@@ -405,9 +405,12 @@ impl Desktop {
                             v.applied = answer.filter.clone();
                             v.filters = crate::Filters::new(cx);
                             v.filters.kind = 1;
-                            v.filters.category = EXPENSE
+                            v.filters.category = v
+                                .category_names()
                                 .iter()
-                                .position(|&name| Some(name) == v.applied.category.as_deref())
+                                .position(|name| {
+                                    Some(name.as_str()) == v.applied.category.as_deref()
+                                })
                                 .map_or(0, |i| i + 1);
                             v.filters.dates = [&v.applied.start, &v.applied.end].map(|s| {
                                 let mut parts = s.as_ref()?.split('-');

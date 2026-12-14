@@ -7,7 +7,7 @@ pub struct Category {
     pub name: String,
     pub active: bool,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Catalog {
     pub revision: i64,
     pub items: Vec<Category>,
@@ -17,7 +17,7 @@ pub enum CategoryChange {
     Rename { id: String, name: String },
     SetActive { id: String, active: bool },
 }
-fn read(db: &Connection) -> rusqlite::Result<Catalog> {
+pub(super) fn read(db: &Connection) -> rusqlite::Result<Catalog> {
     let revision = db.query_row("SELECT revision FROM ledger_meta", [], |r| r.get(0))?;
     let items = db
         .prepare(
