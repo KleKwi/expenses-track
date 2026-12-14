@@ -39,6 +39,12 @@ fn status(code: u32) -> Result<()> {
         _ => Err("服务请求失败，请检查协议、模型及服务地址"),
     }
 }
+impl super::PendingService {
+    /// Only call on a worker after explicit user consent to the displayed destination.
+    pub fn test_connection(self) -> Result<super::TestedService> {
+        self.check(post)
+    }
+}
 impl Session {
     pub fn request(&self, permit: Permit, purpose: Purpose, prompt: &str) -> Result<String> {
         let (target, key) = self

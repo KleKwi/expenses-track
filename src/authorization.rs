@@ -9,7 +9,7 @@ mod windows_vault;
 use std::sync::Arc;
 #[cfg(windows)]
 pub use windows_vault::WindowsVault;
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub(crate) protocol: Protocol,
     pub(crate) endpoint: url::Url,
@@ -93,11 +93,85 @@ impl Session {
             .then_some((active.as_ref(), key.as_str()))
     }
 }
+/// Separate from the live session: a failed probe or save must not revoke it.
+pub struct PendingService {
+    target: Target,
+    key: String,
+}
+pub struct TestedService(PendingService);
+impl PendingService {
+    pub fn new(target: Target, key: String) -> Result<Self, &'static str> {
+        Session::validate(&key)?;
+        Ok(Self { target, key })
+    }
+    fn check(
+        self,
+        send: impl FnOnce(&Target, &str, &str) -> Result<String, &'static str>,
+    ) -> Result<TestedService, &'static str> {
+        let reply = send(&self.target, &self.key, "Reply only with OK.")?;
+        if reply.trim().is_empty() {
+            return Err("测试未收到有效回复");
+        }
+        Ok(TestedService(self))
+    }
+}
+impl TestedService {
+    pub fn target(&self) -> &Target {
+        &self.0.target
+    }
+    pub fn activate(
+        &self,
+        current: &Target,
+        vault: Option<&mut dyn Vault>,
+    ) -> Result<(Target, Arc<Session>), &'static str> {
+        if current != self.target() {
+            return Err("配置已变更，请重新测试");
+        }
+        let mut session = Session::default();
+        session.enable(current.clone(), self.0.key.clone())?;
+        if let Some(v) = vault {
+            v.store(current, &self.0.key)?;
+        }
+        Ok((current.clone(), Arc::new(session)))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use Protocol::*;
     use Purpose::*;
+    #[test]
+    fn probe_is_isolated_and_bound_to_exact_configuration() {
+        let t = Target::new(OpenAi, "https://example.org", "m").unwrap();
+        let pending = || PendingService::new(t.clone(), "fixture".into()).unwrap();
+        assert!(pending().check(|_, _, _| Err("限流")).is_err());
+        let checked = pending()
+            .check(|target, _, body| {
+                assert_eq!(target, &t);
+                assert_eq!(body, "Reply only with OK.");
+                Ok("OK".into())
+            })
+            .unwrap();
+        let (_, active) = checked.activate(&t, None).unwrap();
+        struct Denied;
+        impl Vault for Denied {
+            fn store(&mut self, _: &Target, _: &str) -> Result<(), &'static str> {
+                Err("不可用")
+            }
+            fn remove(&mut self) -> Result<(), &'static str> {
+                unreachable!()
+            }
+        }
+        assert!(checked.activate(&t, Some(&mut Denied)).is_err());
+        for other in [
+            Target::new(Claude, "https://example.org", "m"),
+            Target::new(OpenAi, "https://example.org", "other"),
+            Target::new(OpenAi, "https://other.example.org", "m"),
+        ] {
+            assert!(checked.activate(&other.unwrap(), None).is_err())
+        }
+        assert!(active.authorize(&t, Draft).is_some());
+    }
     #[test]
     fn vault_errors_do_not_grant_or_preserve_access() {
         struct Fake(bool);
