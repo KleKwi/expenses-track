@@ -1649,6 +1649,18 @@ mod native_ui {
             });
             cx.simulate_input(".99");
             click(cx, "review");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                assert!(
+                    view.read(cx)
+                        .draft
+                        .as_ref()
+                        .unwrap()
+                        .field_focused(w, cx, false)
+                )
+            });
+            click(cx, "review");
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
             assert!(rows().is_empty());
             click(cx, "done");

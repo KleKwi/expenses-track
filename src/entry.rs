@@ -73,6 +73,7 @@ pub(super) struct Draft {
     amount: Entity<TextInput>,
     note: Entity<TextInput>,
     fields: Fields,
+    review_focus: FocusHandle,
     restore: Option<FocusHandle>,
     error: Option<&'static str>,
     review: Option<String>,
@@ -136,6 +137,19 @@ impl Desktop {
             }
         })
     }
+    fn leave_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.uncertain {
+            return;
+        }
+        if self.draft.as_ref().is_some_and(|d| d.deleting) {
+            self.close_entry(window, cx);
+            return;
+        }
+        let d = self.draft.as_mut().unwrap();
+        d.review = None;
+        window.focus(&d.amount.focus_handle(cx), cx);
+        cx.notify()
+    }
     pub(super) fn open_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.is_none() {
             let amount = cx.new(ime_input);
@@ -145,6 +159,7 @@ impl Desktop {
                 amount,
                 note: cx.new(ime_input),
                 fields: Fields::from_catalog(&self.catalog, None),
+                review_focus: cx.focus_handle(),
                 restore,
                 error: None,
                 review: None,
@@ -267,7 +282,7 @@ impl Desktop {
                 row.category,
                 amount
             ));
-            w.blur(cx)
+            w.focus(&d.review_focus, cx)
         }
         cx.notify();
     }
@@ -316,6 +331,13 @@ impl Desktop {
                         .flex()
                         .flex_col()
                         .gap_3()
+                        .track_focus(&draft.review_focus)
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                            if event.keystroke.key == "escape" {
+                                cx.stop_propagation();
+                                this.leave_review(w, cx);
+                            }
+                        }))
                         .child(summary)
                         .child(format!("备注：{}", draft.note.read(cx).text()))
                         .child(if self.preview() {
@@ -355,17 +377,7 @@ impl Desktop {
                             )
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
-                                    if this.busy || this.uncertain {
-                                        return;
-                                    }
-                                    if this.draft.as_ref().is_some_and(|d| d.deleting) {
-                                        this.close_entry(window, cx);
-                                        return;
-                                    }
-                                    let d = this.draft.as_mut().unwrap();
-                                    d.review = None;
-                                    window.focus(&d.amount.focus_handle(cx), cx);
-                                    cx.notify()
+                                    this.leave_review(window, cx);
                                 },
                             )),
                         )
@@ -559,12 +571,13 @@ impl Desktop {
                             .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
                     )
                     .child(button("review", "核对输入", true).on_click(cx.listener(
-                        |this, _, _, cx| {
+                        |this, _, w, cx| {
                             let d = this.draft.as_mut().unwrap();
                             d.fields.menu = None;
                             match d.fields.summary(d.amount.read(cx).text()) {
                                 Ok(summary) => {
                                     d.review = Some(summary);
+                                    w.focus(&d.review_focus, cx);
                                     d.error = None
                                 }
                                 Err(error) => d.error = Some(error),
