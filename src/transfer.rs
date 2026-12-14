@@ -86,7 +86,13 @@ impl Ledger {
             ))
             .map_err(sql_error)?
             .exists(params![
-                start, end, f.income, f.category, f.keyword, f.imported
+                start,
+                end,
+                f.income,
+                f.category,
+                f.keyword,
+                f.imported,
+                f.statement_format.map(|s| s.code())
             ])
             .map_err(sql_error)?;
         let mut q = tx
@@ -101,7 +107,15 @@ impl Ledger {
             .map_err(sql_error)?;
         let rows = q
             .query_map(
-                params![start, end, f.income, f.category, f.keyword, f.imported],
+                params![
+                    start,
+                    end,
+                    f.income,
+                    f.category,
+                    f.keyword,
+                    f.imported,
+                    f.statement_format.map(|s| s.code())
+                ],
                 |r| {
                     let id: String = r.get(0)?;
                     let account = r.get::<_, Option<String>>(6)?.unwrap_or_default();
@@ -333,7 +347,7 @@ mod tests {
         source
             .post_batch(&Batch {
                 id: "batch".into(),
-                format: None,
+                format: Some(crate::import::StatementFormat::Wechat),
                 file_digest: None,
                 revision: source.revision().unwrap(),
                 rows: vec![Posting {
@@ -351,6 +365,16 @@ mod tests {
             page: 3,
             ..Default::default()
         };
+        let mut platform = filter.clone();
+        platform.statement_format = Some(crate::import::StatementFormat::Wechat);
+        let matched = source.search(&platform).unwrap();
+        assert_eq!(
+            (matched.count, matched.expense, matched.rows.len()),
+            (1, i128::from(i64::MAX), 1)
+        );
+        assert_eq!(source.encode_csv(platform.clone()).unwrap().1, 1);
+        platform.statement_format = Some(crate::import::StatementFormat::Alipay);
+        assert_eq!(source.search(&platform).unwrap().count, 0);
         for (imported, expected) in [
             (false, (1..=31).collect::<Vec<i64>>()),
             (true, vec![i64::MAX]),

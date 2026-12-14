@@ -448,7 +448,16 @@ impl Desktop {
             (3, cats.clone(), f.category),
             (
                 4,
-                vec!["全部来源".into(), "非导入".into(), "文件导入".into()],
+                vec![
+                    "全部来源".into(),
+                    "非导入".into(),
+                    "文件导入".into(),
+                    "微信支付".into(),
+                    "支付宝".into(),
+                    "账本模板".into(),
+                    "回导 V1".into(),
+                    "回导 V2".into(),
+                ],
                 f.source,
             ),
         ] {
@@ -540,9 +549,20 @@ impl Desktop {
                                         category: (f.category != 0)
                                             .then(|| cats[f.category].to_owned()),
                                         keyword: f.keyword.read(cx).text().trim().to_owned(),
+                                        statement_format: {
+                                            use expenses_track::import::StatementFormat::*;
+                                            match f.source {
+                                                3 => Some(Wechat),
+                                                4 => Some(Alipay),
+                                                5 => Some(Ledger),
+                                                6 => Some(ExportV1),
+                                                7 => Some(ExportV2),
+                                                _ => None,
+                                            }
+                                        },
                                         imported: match f.source {
                                             1 => Some(false),
-                                            2 => Some(true),
+                                            2..=7 => Some(true),
                                             _ => None,
                                         },
                                         page: 0,
@@ -1424,14 +1444,14 @@ mod native_ui {
                 assert!(s.import_page.message.contains("已入账 1 笔"))
             });
             click(cx, "nav-1");
-            for (source, count) in [(1, 0), (2, 1)] {
+            for (source, count) in [(1, 0), (2, 1), (3, 0), (4, 0), (5, 1), (6, 0), (7, 0)] {
                 view.update(cx, |s, cx| {
                     s.filters.source = source;
                     cx.notify()
                 });
                 click(cx, "action-0");
                 view.read_with(cx, |s, _| {
-                    assert_eq!(s.applied.imported, Some(source == 2));
+                    assert_eq!(s.applied.imported, Some(source >= 2));
                     assert_eq!(s.rows.len(), count)
                 });
             }
