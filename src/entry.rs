@@ -194,10 +194,26 @@ impl Desktop {
                 cx.stop_propagation();
                 return;
             }
+            let delete_key = mods.control && key == "d";
+            if delete_key && mods.shift && !mods.alt && !mods.platform && !mods.function {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if !s.busy
+                    && !s.uncertain
+                    && !s.preview()
+                    && s.draft.as_ref().is_some_and(|d| {
+                        d.deleting && d.review.is_some() && d.review_focus.is_focused(w)
+                    })
+                {
+                    owner.update(cx, |s, cx| s.finish_entry(w, cx));
+                    cx.stop_propagation();
+                }
+                return;
+            }
             let row_key = !mods.control
                 && matches!(key, "f8" | "f2")
                 && owner.upgrade().is_some_and(|o| o.read(cx).draft.is_none());
-            if (row_key || key == "f9")
+            if (row_key || delete_key || key == "f9")
                 && !mods.shift
                 && !mods.alt
                 && !mods.platform
@@ -217,8 +233,8 @@ impl Desktop {
                 owner.update(cx, |s, cx| {
                     if mods.control || key == "f2" {
                         if let Some(row) = s.selected_row.and_then(|i| s.rows.get(i)).cloned() {
-                            if key == "f2" {
-                                s.open_row(&row, false, w, cx);
+                            if key == "f2" || delete_key {
+                                s.open_row(&row, delete_key, w, cx);
                             } else {
                                 s.open_refund(&row, w, cx);
                             }
@@ -674,7 +690,7 @@ impl Desktop {
                             self.status.clone()
                         } else {
                             if draft.deleting {
-                                "确认删除这笔记录？删除后将不再显示在账单中。"
+                                "确认删除这笔记录？删除后将不再显示在账单中。Esc 取消，Ctrl+Shift+D 确认删除。"
                             } else {
                                 "请确认金额、日期和分类"
                             }

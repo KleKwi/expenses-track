@@ -788,7 +788,7 @@ impl Render for Desktop {
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
                                 |panel| {
-                                    panel.child("F8 下一笔 · F2 编辑 · F9 下一笔支出 · Ctrl+F9 记退款").child(
+                                    panel.child("F8 下一笔 · F2 编辑 · Ctrl+D 删除 · F9 下一笔支出 · Ctrl+F9 记退款").child(
                                 div()
                                     .id(("real-entries", self.applied.page))
                                             .track_scroll(&self.ledger_scroll.1)
@@ -2153,6 +2153,35 @@ mod native_ui {
             view.read_with(cx, |s, _| {
                 assert!(s.page == Page::Overview && s.draft.is_some())
             });
+        });
+    }
+    #[test]
+    fn keyboard_delete_requires_distinct_confirmation() {
+        with_window(|worker, view, cx| {
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            cx.simulate_keystrokes("ctrl-n");
+            cx.run_until_parked();
+            cx.simulate_input("12");
+            cx.simulate_keystrokes("ctrl-t ctrl-r");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-s");
+            cx.run_until_parked();
+            let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            cx.simulate_keystrokes("ctrl-d f8 ctrl-shift-d");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            cx.simulate_keystrokes("ctrl-d");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("done").is_some());
+            cx.simulate_keystrokes("ctrl-d ctrl-s enter escape");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            assert_eq!(rows().len(), 1);
+            cx.simulate_keystrokes("ctrl-d");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-shift-d");
+            cx.run_until_parked();
+            assert!(rows().is_empty());
         });
     }
     #[test]
