@@ -1,5 +1,6 @@
 mod assistant;
 mod charts;
+mod composer;
 mod motion;
 trait ApplyMotion: IntoElement + Sized {
     fn apply<T: IntoElement>(self, f: impl FnOnce(Self) -> T) -> T {
@@ -2012,6 +2013,40 @@ mod native_ui {
             assert!(cx.debug_bounds("assistant-query").unwrap().size.height >= px(80.));
             view.read_with(cx, |s, cx| {
                 assert_eq!(s.assistant.retained_input(cx), "午餐\n32 元")
+            });
+        });
+    }
+    #[test]
+    fn assistant_wrap_and_double_click() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-2");
+            let text = "午餐32元🍜abc".repeat(36);
+            cx.simulate_input(&text);
+            cx.run_until_parked();
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.assistant.retained_input(cx), text);
+                assert!(s.assistant.visual_rows(cx) > 3);
+            });
+            let position = cx.debug_bounds("assistant-query").unwrap().center();
+            cx.simulate_click(position, Default::default());
+            cx.simulate_event(gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                click_count: 2,
+                ..Default::default()
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                click_count: 2,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.simulate_input("替换");
+            cx.run_until_parked();
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.assistant.retained_input(cx), "替换");
+                assert_eq!(s.assistant.visual_rows(cx), 1);
             });
         });
     }

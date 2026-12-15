@@ -1,3 +1,4 @@
+use crate::composer::TextArea;
 use crate::{Desktop, theme};
 use expenses_track::{
     authorization::{Purpose, Session, Target},
@@ -5,7 +6,6 @@ use expenses_track::{
     storage::Entry,
 };
 use gpui::{prelude::*, *};
-use gpui_widgets::TextArea;
 use std::sync::Arc;
 
 use expenses_track::{
@@ -192,9 +192,6 @@ impl Assistant {
                 let owner = cx.weak_entity();
                 cx.new(move |cx| {
                     TextArea::new(cx)
-                        .height(px(88.))
-                        .text_size(15.)
-                        .padding(10., 8.)
                         .on_change(|_, w, _| {
                             w.on_next_frame(|w, _| w.invalidate_character_coordinates())
                         })
@@ -472,6 +469,10 @@ impl Assistant {
         let id = Arc::new(());
         self.running = Some(id.clone());
         self.finish(id, source, Err(error), cx);
+    }
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn visual_rows(&self, cx: &App) -> usize {
+        self.input.read(cx).line_count()
     }
     #[cfg(all(test, debug_assertions))]
     pub(super) fn retained_input(&self, cx: &App) -> String {
