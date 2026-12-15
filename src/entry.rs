@@ -557,6 +557,15 @@ impl Desktop {
             }
         }
 
+        let field_frame = || {
+            div()
+                .w_full()
+                .min_w_0()
+                .border_1()
+                .bg(rgb(0xeef3fa))
+                .border_color(rgb(0x73859e))
+                .rounded_md()
+        };
         let date = DatePicker::new("entry-date", f.date)
             .month(f.month)
             .open(f.menu == Some(Menu::Date))
@@ -618,14 +627,14 @@ impl Desktop {
                     }))
                     .child(direction)
                     .child("金额（元）")
-                    .child(draft.amount.clone())
+                    .child(field_frame().child(draft.amount.clone()))
                     .child(match f.date {
                         Some((year, month, day)) => {
                             format!("交易日期：{year:04}-{month:02}-{day:02}（点击下方更改）")
                         }
                         None => "交易日期：请点击下方选择日期".to_owned(),
                     })
-                    .child(date)
+                    .child(field_frame().child(date))
                     .when(matches!(f.special, Some(Special::Refund(Some(_)))), |el| {
                         el.child(format!(
                             "沿用原单分类：{}",
@@ -634,10 +643,10 @@ impl Desktop {
                     })
                     .when(
                         matches!(f.special, None | Some(Special::Refund(None))),
-                        |el| el.child("分类").child(category),
+                        |el| el.child("分类").child(field_frame().child(category)),
                     )
                     .child("备注（选填）")
-                    .child(draft.note.clone())
+                    .child(field_frame().child(draft.note.clone()))
                     .child(
                         div()
                             .flex()
@@ -647,13 +656,13 @@ impl Desktop {
                                     .flex_1()
                                     .min_w_0()
                                     .child("商户（选填）")
-                                    .child(draft.merchant.clone()),
+                                    .child(field_frame().child(draft.merchant.clone())),
                             )
                             .child(
                                 div()
                                     .w(px(185.))
                                     .child("时间 HH:MM:SS（选填）")
-                                    .child(draft.clock.clone()),
+                                    .child(field_frame().child(draft.clock.clone())),
                             ),
                     )
                     .child(
