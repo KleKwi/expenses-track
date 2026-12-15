@@ -476,7 +476,6 @@ impl Desktop {
         let page = &mut self.import_page;
         if self.busy
             || self.uncertain
-            || page.confirm
             || page.closing
             || page.replacing
             || page.loading.0.is_some()
@@ -488,6 +487,25 @@ impl Desktop {
         let Some(p) = page.preview.as_mut() else {
             return;
         };
+        if page.confirm {
+            match key {
+                "s" => self.submit_import(cx),
+                "escape" => {
+                    page.confirm = false;
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if key == "r" {
+            let totals = p.totals();
+            if totals.pending == 0 && totals.count > 0 {
+                page.confirm = true;
+                cx.notify();
+            }
+            return;
+        }
         let n = p.items.len();
         if n == 0 {
             return;
@@ -631,14 +649,16 @@ impl Desktop {
                     div()
                         .flex()
                         .gap_3()
-                        .child(button("cancel-import", "返回核对").on_click(cx.listener(
-                            |s, _, _, cx| {
-                                s.import_page.confirm = false;
-                                cx.notify()
-                            },
-                        )))
                         .child(
-                            button("commit-import", "确认入账")
+                            button("cancel-import", "返回核对 Esc").on_click(cx.listener(
+                                |s, _, _, cx| {
+                                    s.import_page.confirm = false;
+                                    cx.notify()
+                                },
+                            )),
+                        )
+                        .child(
+                            button("commit-import", "确认入账 Ctrl+S")
                                 .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx))),
                         ),
                 );
@@ -669,18 +689,14 @@ impl Desktop {
                 )
             })
             .when(t.pending == 0 && t.count > 0, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .child(
-                            button("review-import", "下一步 · 确认").on_click(cx.listener(
-                                |s, _, _, cx| {
-                                    s.import_page.confirm = true;
-                                    cx.notify()
-                                },
-                            )),
-                        ),
-                )
+                d.child(div().flex().child(
+                    button("review-import", "下一步 · 确认 Ctrl+R").on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.import_page.confirm = true;
+                            cx.notify()
+                        },
+                    )),
+                ))
             })
             .child(
                 uniform_list(

@@ -1699,6 +1699,9 @@ mod native_ui {
             click(cx, "skip-0");
             click(cx, "skip-1");
             assert!(cx.debug_bounds("review-import").is_none());
+            cx.simulate_keystrokes("ctrl-r ctrl-s");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("commit-import").is_none());
             click(cx, "keep-0");
             let close = |cx: &mut gpui::VisualTestContext| {
                 cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx)))
@@ -1728,14 +1731,19 @@ mod native_ui {
             });
             cx.run_until_parked();
             click(cx, "skip-1");
-            click(cx, "review-import");
-            click(cx, "cancel-import");
+            cx.simulate_keystrokes("ctrl-s ctrl-r ctrl-r");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("commit-import").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("review-import").is_some());
             assert_eq!(
                 worker.request(None).unwrap().recv().unwrap().unwrap().count,
                 0
             );
             click(cx, "review-import");
-            click(cx, "commit-import");
+            cx.simulate_keystrokes("ctrl-s ctrl-s");
+            cx.run_until_parked();
             view.read_with(cx, |s, _| {
                 assert!(s.import_page.message.contains("已入账 1 笔"))
             });

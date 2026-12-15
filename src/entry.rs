@@ -219,12 +219,12 @@ impl Desktop {
                     return;
                 }
             }
-            if !mods.control
-                && !mods.shift
+            if !mods.shift
                 && !mods.alt
                 && !mods.platform
+                && ((mods.control && matches!(key, "r" | "s"))
+                    || (!mods.control && matches!(key, "f7" | "f8" | "f9" | "f10" | "escape")))
                 && !mods.function
-                && matches!(key, "f7" | "f8" | "f9" | "f10")
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
