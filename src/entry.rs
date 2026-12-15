@@ -619,7 +619,12 @@ impl Desktop {
                     .child(direction)
                     .child("金额（元）")
                     .child(draft.amount.clone())
-                    .child("交易日期")
+                    .child(match f.date {
+                        Some((year, month, day)) => {
+                            format!("交易日期：{year:04}-{month:02}-{day:02}（点击下方更改）")
+                        }
+                        None => "交易日期：请点击下方选择日期".to_owned(),
+                    })
                     .child(date)
                     .when(matches!(f.special, Some(Special::Refund(Some(_)))), |el| {
                         el.child(format!(
