@@ -156,6 +156,14 @@ impl Desktop {
     fn hints(&self) -> bool {
         self.keys.visible && self.draft.is_none() && !self.busy && !self.preview()
     }
+    fn refresh_hints(&mut self, down: bool, cx: &mut Context<Self>) {
+        if !down {
+            self.hold_ctrl(false, cx);
+        } else if !self.keys.visible {
+            self.keys.visible = true;
+            cx.notify();
+        }
+    }
     fn hold_ctrl(&mut self, down: bool, cx: &mut Context<Self>) {
         if !down {
             self.keys.timer = None;
@@ -172,10 +180,24 @@ impl Desktop {
             .timer(std::time::Duration::from_millis(350));
         self.keys.timer = Some(cx.spawn(async move |this, cx| {
             delay.await;
-            let _ = this.update(cx, |s, cx| {
-                s.keys.visible = true;
-                cx.notify()
-            });
+            // 页面切换会重建焦点路径，不能依赖原节点一定收到 Ctrl 松开事件。
+            #[cfg(all(windows, not(test)))]
+            loop {
+                #[link(name = "user32")]
+                unsafe extern "system" {
+                    fn GetKeyState(key: i32) -> i16;
+                }
+                // SAFETY: VK_CONTROL 是有效虚拟键；在 UI 线程读取本消息队列的状态。
+                let down = unsafe { GetKeyState(0x11) } < 0;
+                if this.update(cx, |s, cx| s.refresh_hints(down, cx)).is_err() || !down {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+            }
+            #[cfg(any(not(windows), test))]
+            let _ = this.update(cx, |s, cx| s.refresh_hints(true, cx));
         }));
     }
 }
