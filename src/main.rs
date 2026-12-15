@@ -1379,6 +1379,9 @@ mod native_ui {
                 assert!(s.draft.is_none());
             });
             deliver("午饭20", "午饭20", reply, cx);
+            cx.simulate_keystrokes("f3");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
             assert!(cx.debug_bounds("ai-ask").is_none());
             click(cx, "ai-action");
             click(cx, "discard");
@@ -1407,7 +1410,11 @@ mod native_ui {
                 });
                 cx.run_until_parked();
                 view.read_with(cx, |s, _| assert_eq!(s.assistant.message, error));
-                click(cx, "ai-manual");
+                cx.simulate_keystrokes("f3");
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| {
+                    assert!(s.draft.as_ref().unwrap().assistant_manual)
+                });
                 click(cx, "discard");
                 view.read_with(cx, |s, cx| {
                     assert_eq!(s.assistant.message, error);

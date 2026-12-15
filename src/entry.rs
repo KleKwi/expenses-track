@@ -239,7 +239,8 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
-                && ((mods.control && key == "f") || (!mods.control && matches!(key, "f2" | "f4")))
+                && ((mods.control && key == "f")
+                    || (!mods.control && matches!(key, "f2" | "f3" | "f4")))
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
@@ -250,6 +251,8 @@ impl Desktop {
                 {
                     if key == "f" {
                         w.focus(&s.assistant_focus(cx), cx);
+                    } else if key == "f3" {
+                        owner.update(cx, |s, cx| s.manual_from_assistant(w, cx));
                     } else if key == "f2" {
                         owner.update(cx, |s, cx| s.review_assistant_draft(w, cx));
                     } else {

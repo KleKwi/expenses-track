@@ -509,6 +509,22 @@ impl Desktop {
             cx.notify();
         }
     }
+    pub(super) fn manual_from_assistant(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy
+            || self.worker.is_none()
+            || self.assistant.running.is_some()
+            || self.assistant.ready.is_some()
+            || self.assistant.answer.is_some()
+            || self.draft.is_some()
+            || self.uncertain
+        {
+            return;
+        }
+        self.open_entry(w, cx);
+        if let Some(draft) = &mut self.draft {
+            draft.assistant_manual = true;
+        }
+    }
     pub(super) fn assistant_focus(&self, cx: &App) -> FocusHandle {
         self.assistant.input.focus_handle(cx)
     }
@@ -588,13 +604,8 @@ impl Desktop {
             .when(a.running.is_none() && a.ready.is_none() && a.answer.is_none(), |p| {
                 p.child(div().id("ai-manual").debug_selector(||"ai-manual".into())
                     .cursor_pointer().text_color(rgb(theme::BRAND))
-                    .child("转手动记账 · 保留原输入，不发送请求")
-                    .on_click(cx.listener(|v,_,w,cx|{
-                        if !v.busy && v.worker.is_some() && v.assistant.running.is_none() && v.assistant.ready.is_none() && v.draft.is_none(){
-                        v.open_entry(w,cx);
-                        if let Some(draft) = &mut v.draft { draft.assistant_manual = true; }
-                    }
-                    })))
+.child("转手动记账 F3 · 保留原输入，不发送请求")
+.on_click(cx.listener(|v,_,w,cx|v.manual_from_assistant(w,cx))))
             })
             .when_some(a.answer.as_ref(), |p, answer| {
                 p.child(
