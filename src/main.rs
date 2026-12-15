@@ -286,14 +286,24 @@ impl Desktop {
         if self.busy {
             return;
         }
+
+        self.query_ledger(write, None, cx);
+    }
+    fn query_ledger(
+        &mut self,
+        write: Option<Change>,
+        details: Option<Filter>,
+        cx: &mut Context<Self>,
+    ) {
         let saving = write.is_some();
         let deleting = matches!(write, Some(Change::Delete(_)));
         let Some(worker) = self.worker.as_ref() else {
             return;
         };
-        let details = !saving && self.page == Page::Assistant;
-        let home = !saving && self.page == Page::Overview;
-        let filter = if home {
+        let home = details.is_none() && !saving && self.page == Page::Overview;
+        let filter = if let Some(filter) = &details {
+            filter.clone()
+        } else if home {
             Filter {
                 month_offset: Some(self.month),
                 ..Default::default()
@@ -301,7 +311,9 @@ impl Desktop {
         } else {
             self.applied.clone()
         };
-        self.overview = None;
+        if details.is_none() {
+            self.overview = None;
+        }
         let Ok(reply) = worker.query(write, filter) else {
             self.worker = None;
             self.status = "账本暂不可用，请重新启动".into();
@@ -309,12 +321,14 @@ impl Desktop {
             return;
         };
         self.busy = true;
-        self.status = if saving {
-            "正在保存…"
-        } else {
-            "正在查询账本…"
+        if details.is_none() {
+            self.status = if saving {
+                "正在保存…"
+            } else {
+                "正在查询账本…"
+            }
+            .into();
         }
-        .into();
         cx.notify();
         let task = cx.background_executor().spawn(async move { reply.recv() });
         cx.spawn(async move |view, cx| {
@@ -324,7 +338,7 @@ impl Desktop {
                 if let Ok(Ok(m)) = &result {
                     this.catalog = m.catalog.clone();
                 }
-                if details {
+                if let Some(filter) = details {
                     if this.page != Page::Assistant {
                         cx.notify();
                         return;
@@ -335,6 +349,7 @@ impl Desktop {
                                 cx.notify();
                                 return;
                             }
+                            this.apply_answer_filter(filter, cx);
                             this.page = Page::Ledger;
                             this.assistant.message = "明细已核对".into()
                         }
@@ -1953,6 +1968,7 @@ mod native_ui {
             cx.run_until_parked();
             view.read_with(cx, |s, _| {
                 assert_eq!(s.page, Page::Assistant);
+                assert!(s.applied == Filter::default());
                 assert!(s.assistant.message.contains("过期"))
             });
             cx.simulate_keystrokes("f5");

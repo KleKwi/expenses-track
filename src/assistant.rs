@@ -524,7 +524,17 @@ impl Desktop {
             }
             return;
         }
-        v.applied = answer.filter.clone();
+        let filter = answer.filter.clone();
+        v.assistant.message = "正在核对账本版本…".into();
+        v.query_ledger(None, Some(filter), cx);
+    }
+    pub(super) fn apply_answer_filter(
+        &mut self,
+        filter: expenses_track::storage::Filter,
+        cx: &mut Context<Self>,
+    ) {
+        let v = self;
+        v.applied = filter;
         v.filters = crate::Filters::new(cx);
         v.filters.kind = 1;
         v.filters.category = v
@@ -540,9 +550,6 @@ impl Desktop {
                 parts.next()?.parse().ok()?,
             ))
         });
-        v.rows.clear();
-        v.assistant.message = "正在核对账本版本…".into();
-        v.request(None, cx)
     }
     pub(super) fn manual_from_assistant(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy
