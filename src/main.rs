@@ -822,12 +822,8 @@ impl Render for Desktop {
                         p.child(self.filter_bar(cx))
                     })
                     .child(
-                        div()
-                            .rounded(px(theme::RADIUS))
-                            .bg(rgb(theme::SURFACE))
-                            .p_6()
-                            .child(
-                                match self.page {
+                        {
+                            let message = match self.page {
                                     Page::Overview if self.preview() => "验证模式 · 不写入账本",
                                     Page::Overview => self.status.as_str(),
                                     Page::Ledger if self.probe => {
@@ -840,9 +836,19 @@ impl Render for Desktop {
                                     }
                                     Page::Import => self.import_page.message.as_str(),
                                     Page::Settings => self.settings.message.as_str(),
-                                }
-                                .to_owned(),
-                            ),
+                                };
+                            div()
+                                .id("page-status")
+                                .role(gpui::Role::Status)
+                                .aria_label(message.to_owned())
+                                .a11y_synthetic_children(|tree| {
+                                    tree.parent_node().set_live(gpui::accesskit::Live::Polite);
+                                })
+                                .rounded(px(theme::RADIUS))
+                                .bg(rgb(theme::SURFACE))
+                                .p_6()
+                                .child(message.to_owned())
+                        },
                     )
                     .when(self.page == Page::Settings && !self.preview(), |p| {
                         p.child(self.settings_panel(cx))
