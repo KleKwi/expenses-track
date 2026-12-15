@@ -494,6 +494,21 @@ impl Assistant {
     }
 }
 impl Desktop {
+    pub(super) fn review_assistant_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.assistant.running.is_some() {
+            return;
+        }
+        if let Some((source, e)) = self.assistant.ready.take() {
+            if source != self.assistant.input.read(cx).text() {
+                self.assistant.message = "输入已变更，请重新发送".into()
+            } else if self.open_ai_draft(&e, w, cx) {
+                self.assistant.message = "请核对草稿，只有确认保存才会入账".into()
+            } else {
+                self.assistant.ready = Some((source, e))
+            }
+            cx.notify();
+        }
+    }
     pub(super) fn assistant_focus(&self, cx: &App) -> FocusHandle {
         self.assistant.input.focus_handle(cx)
     }
@@ -513,7 +528,7 @@ impl Desktop {
         let label = if a.running.is_some() {
             "取消等待 F4"
         } else if a.ready.is_some() {
-            "核对草稿"
+            "核对草稿 F2"
         } else {
             "授权发送并生成草稿"
         };
@@ -546,14 +561,7 @@ impl Desktop {
                     .on_click(cx.listener(|v, _, w, cx| {
                         if v.assistant.running.is_some() {
                             v.cancel_assistant_wait(cx);
-                        } else if let Some((source, e)) = v.assistant.ready.take() {
-                            if source != v.assistant.input.read(cx).text() {
-                                v.assistant.message = "输入已变更，请重新发送".into()
-                            } else if v.open_ai_draft(&e, w, cx) {
-                                v.assistant.message = "请核对草稿，只有确认保存才会入账".into()
-                            } else {
-                                v.assistant.ready = Some((source, e))
-                            }
+} else if v.assistant.ready.is_some() { v.review_assistant_draft(w,cx);
                         } else {
                             if !v.busy {
                                 v.assistant.send(v.catalog.clone(),cx)

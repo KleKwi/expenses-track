@@ -1372,9 +1372,20 @@ mod native_ui {
                 assert!(s.draft.is_none());
             });
             assert!(cx.debug_bounds("ai-ask").is_some());
+            cx.simulate_keystrokes("f2");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert!(s.assistant.message.contains("输入已变更"));
+                assert!(s.draft.is_none());
+            });
             deliver("午饭20", "午饭20", reply, cx);
             assert!(cx.debug_bounds("ai-ask").is_none());
             click(cx, "ai-action");
+            click(cx, "discard");
+            deliver("午饭20", "午饭20", reply, cx);
+            cx.simulate_keystrokes("f2");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.is_some()));
             click(cx, "discard");
             assert_eq!(
                 worker.request(None).unwrap().recv().unwrap().unwrap().count,
