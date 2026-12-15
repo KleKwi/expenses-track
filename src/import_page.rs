@@ -535,7 +535,7 @@ impl Desktop {
                         .on_click(cx.listener(|s, _, _, cx| s.history_page(0, cx))),
                 )
                 .child(
-                    button("pick-import", "选择 CSV / XLSX").on_click(cx.listener(
+                    button("pick-import", "选择单个 CSV / XLSX").on_click(cx.listener(
                         |s, _, _, cx| {
                             if s.import_page.preview.is_some() {
                                 s.import_page.confirm = false;
