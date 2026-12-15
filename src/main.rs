@@ -792,35 +792,30 @@ impl Render for Desktop {
             .h_full()
             .p_4()
             .gap_2()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::NAV))
             .border_r_1()
             .border_color(rgb(theme::LINE))
-            .child(div().p_3().text_xl().child(if compact {
-                "账本"
-            } else {
-                "账本 · Expenses"
-            }))
             .child(
                 div()
-                    .id("new-entry")
-                    .debug_selector(|| "new-entry".into())
-                    .cursor_pointer()
-                    .rounded(px(theme::RADIUS))
-                    .bg(rgb(theme::PRIMARY))
-                    .text_color(rgb(theme::ON_PRIMARY))
-                    .p_3()
-                    .when(self.draft.is_none(), |button| {
-                        button
-                            .role(gpui::Role::Button)
-                            .aria_label("记一笔")
-                            .aria_keyshortcuts("Control+N")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(52.))
+                    .px_2()
+                    .text_lg()
+                    .when(!compact, |el| {
+                        el.child(
+                            div()
+                                .size(px(30.))
+                                .rounded_md()
+                                .bg(rgb(theme::PRIMARY))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child("账"),
+                        )
                     })
-                    .child(if compact {
-                        "＋ 记一笔"
-                    } else {
-                        "＋ 记一笔  Ctrl+N"
-                    })
-                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
+                    .child("小账本"),
             );
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = page == self.page;
@@ -847,11 +842,7 @@ impl Render for Desktop {
                     .when(compact, |el| el.flex_col().justify_center())
                     .rounded(px(theme::RADIUS))
                     .cursor_pointer()
-                    .bg(rgb(if active {
-                        theme::SELECTED
-                    } else {
-                        theme::SURFACE
-                    }))
+                    .bg(rgb(if active { theme::SELECTED } else { theme::NAV }))
                     .text_color(rgb(if active { theme::BRAND } else { theme::MUTED }))
                     .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(page, cx)))
@@ -884,11 +875,45 @@ impl Render for Desktop {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0().p(if compact {px(12.)}else{px(32.)})
+                    .min_w_0().px(if compact {px(12.)}else{px(28.)}).pb_3()
                     .flex()
                     .flex_col()
-                    .gap_6()
-                    .child(div().text_2xl().child(self.page.title()))
+                    .gap_4()
+                    .child(div().flex().items_center().gap_3().h(px(if compact {54.} else {70.})).flex_shrink_0().border_b_1().border_color(rgb(theme::LINE))
+                        .child(div().text_lg().child(self.page.title())).child(div().flex_1())
+                        .when(!self.preview(), |bar| bar.child(div().id("toolbar-search").debug_selector(|| "toolbar-search".into())
+                            .when(self.draft.is_none(), |el| el.role(gpui::Role::Button).aria_label("搜索账单"))
+                            .flex().items_center().justify_between().w(px(if compact {106.} else {222.})).h(px(36.)).px_3().rounded_md().cursor_pointer()
+                            .border_1().border_color(rgb(theme::LINE)).bg(rgb(theme::SURFACE)).text_color(rgb(theme::MUTED))
+                            .hover(|s| s.border_color(rgb(theme::BRAND))).child("搜索账单")
+                            .when(self.page == Page::Ledger && !compact, |el| el.child("Ctrl+F"))
+                            .on_click(cx.listener(|this,_,w,cx| {
+                                if this.busy || this.draft.is_some(){return;}
+                                if this.page!=Page::Ledger {this.navigate(Page::Ledger,cx);}
+                                w.focus(&this.filters.keyword.focus_handle(cx),cx);
+                            }))))
+            .child(
+                div()
+                    .id("new-entry")
+                    .debug_selector(|| "new-entry".into())
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS))
+                    .bg(rgb(theme::PRIMARY))
+                    .text_color(rgb(theme::ON_PRIMARY))
+                    .h(px(36.)).px_4().flex().items_center().whitespace_nowrap()
+                    .when(self.draft.is_none(), |button| {
+                        button
+                            .role(gpui::Role::Button)
+                            .aria_label("记一笔")
+                            .aria_keyshortcuts("Control+N")
+                    })
+                    .child(if compact {
+                        "＋ 记一笔"
+                    } else {
+                        "＋ 记一笔  Ctrl+N"
+                    })
+                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
+            ))
                     .when(self.page == Page::Ledger && !self.preview(), |p| {
                         p.child(self.filter_bar(cx))
                     })
@@ -1819,8 +1844,7 @@ mod native_ui {
                 (rows.len(), token.load(std::sync::atomic::Ordering::Acquire))
             });
             rx.recv().unwrap();
-            click(cx, "nav-1");
-            click(cx, "keyword");
+            click(cx, "toolbar-search");
             cx.simulate_input("早餐");
             click(cx, "action-0");
             view.read_with(cx, |s, _| assert_eq!(s.applied.keyword, "早餐"));
