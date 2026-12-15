@@ -86,58 +86,93 @@ impl Desktop {
         .detach();
         cx.notify();
     }
+    pub(crate) fn category_key(
+        &mut self,
+        key: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = match (&self.settings.stage, key) {
+            (Stage::Edit, "g") => {
+                if !self.busy {
+                    self.load_categories(cx);
+                }
+                return true;
+            }
+            (Stage::Categories(_), "escape") => "cat-back",
+            (Stage::Categories(_), "f6") => "cat-switch",
+            (Stage::Categories(_), "f7") => "cat-prev",
+            (Stage::Categories(_), "f8") => "cat-next",
+            (Stage::Categories(_), "f9") => "cat-add",
+            (Stage::Categories(_), "s") => "cat-save",
+            _ => return false,
+        };
+        self.category_action(id, w, cx);
+        true
+    }
+    fn category_action(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Stage::Categories(e) = &mut self.settings.stage else {
+            return;
+        };
+        let editing = e.form.is_some();
+        if id != "cat-back" && (id == "cat-save") != editing {
+            return;
+        }
+        match id {
+            "cat-back" => {
+                if e.form.take().is_none() {
+                    self.settings.reset()
+                } else {
+                    self.settings.message = "已取消修改".into()
+                }
+            }
+            "cat-switch" => {
+                e.income = !e.income;
+                e.page = 0
+            }
+            "cat-prev" => e.page = e.page.saturating_sub(1),
+            "cat-next" if (e.page + 1) * SIZE < e.items(&self.catalog).count() => e.page += 1,
+            "cat-add" => {
+                let field = cx.new(input::ime_input);
+                w.focus(&field.focus_handle(cx), cx);
+                e.form = Some(Form::Name(None, field));
+            }
+            "cat-save" => {
+                let change = match &e.form {
+                    Some(Form::Name(target, field)) => {
+                        let name = field.read(cx).text().to_string();
+                        match target {
+                            Some(t) => CategoryChange::Rename {
+                                id: t.id.clone(),
+                                name,
+                            },
+                            None => CategoryChange::Add {
+                                income: e.income,
+                                name,
+                            },
+                        }
+                    }
+                    Some(Form::Toggle(t)) => CategoryChange::SetActive {
+                        id: t.id.clone(),
+                        active: !t.active,
+                    },
+                    None => return,
+                };
+                self.category_job(Some(change), cx)
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
     pub(super) fn category_panel(&self, e: &Editor, cx: &mut Context<Self>) -> Div {
         let direction = if e.income { "收入" } else { "支出" };
         let row = || div().flex().items_center().gap_3();
         let action = |id: &'static str, label: &'static str| {
-            button(id, label).on_click(cx.listener(move |s, _, _, cx| {
-                if s.busy {
-                    return;
-                }
-                let Stage::Categories(e) = &mut s.settings.stage else {
-                    return;
-                };
-                match id {
-                    "cat-back" => {
-                        if e.form.take().is_none() {
-                            s.settings.reset()
-                        } else {
-                            s.settings.message = "已取消修改".into()
-                        }
-                    }
-                    "cat-switch" => {
-                        e.income = !e.income;
-                        e.page = 0
-                    }
-                    "cat-prev" => e.page = e.page.saturating_sub(1),
-                    "cat-next" => e.page += 1,
-                    "cat-add" => e.form = Some(Form::Name(None, cx.new(input::ime_input))),
-                    "cat-save" => {
-                        let change = match &e.form {
-                            Some(Form::Name(target, field)) => {
-                                let name = field.read(cx).text().to_string();
-                                match target {
-                                    Some(t) => CategoryChange::Rename {
-                                        id: t.id.clone(),
-                                        name,
-                                    },
-                                    None => CategoryChange::Add {
-                                        income: e.income,
-                                        name,
-                                    },
-                                }
-                            }
-                            Some(Form::Toggle(t)) => CategoryChange::SetActive {
-                                id: t.id.clone(),
-                                active: !t.active,
-                            },
-                            None => return,
-                        };
-                        s.category_job(Some(change), cx)
-                    }
-                    _ => {}
-                }
-                cx.notify();
+            button(id, label).on_click(cx.listener(move |s, _, w, cx| {
+                s.category_action(id, w, cx);
             }))
         };
         let panel = div()
@@ -170,8 +205,8 @@ impl Desktop {
             }
             .child(
                 row()
-                    .child(action("cat-back", "取消"))
-                    .child(action("cat-save", "确认保存")),
+                    .child(action("cat-back", "取消 Esc"))
+                    .child(action("cat-save", "确认保存 Ctrl+S")),
             );
         }
         let pages = e.items(&self.catalog).count().div_ceil(SIZE).max(1);
@@ -180,13 +215,13 @@ impl Desktop {
                 .child(action(
                     "cat-switch",
                     if e.income {
-                        "切换到支出"
+                        "切换到支出 F6"
                     } else {
-                        "切换到收入"
+                        "切换到收入 F6"
                     },
                 ))
-                .child(action("cat-add", "新增分类"))
-                .child(action("cat-back", "返回设置")),
+                .child(action("cat-add", "新增分类 F9"))
+                .child(action("cat-back", "返回设置 Esc")),
         );
         for (i, t) in e
             .items(&self.catalog)
@@ -238,10 +273,10 @@ impl Desktop {
         }
         panel.child(
             row()
-                .when(e.page > 0, |r| r.child(action("cat-prev", "上一页")))
+                .when(e.page > 0, |r| r.child(action("cat-prev", "上一页 F7")))
                 .child(format!("{} / {pages}", e.page + 1))
                 .when(e.page + 1 < pages, |r| {
-                    r.child(action("cat-next", "下一页"))
+                    r.child(action("cat-next", "下一页 F8"))
                 }),
         )
     }

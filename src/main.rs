@@ -1091,7 +1091,8 @@ mod native_ui {
     fn settings_category_toggle() {
         with_window(|w, view, cx| {
             click(cx, "nav-4");
-            click(cx, "categories");
+            cx.simulate_keystrokes("ctrl-g");
+            cx.run_until_parked();
             click(cx, "toggle0");
             click(cx, "cat-back");
             assert!(w.catalog().unwrap().recv().unwrap().unwrap().items[0].active);
@@ -1104,12 +1105,16 @@ mod native_ui {
                     active
                 );
             }
-            click(cx, "cat-switch");
-            click(cx, "cat-add");
-            click(cx, "cat-save");
+            for key in ["f6", "f9", "f6", "f9", "ctrl-s"] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
             view.read_with(cx, |s, _| assert!(s.settings.message.contains("不能为空")));
-            click(cx, "cat-back");
-            click(cx, "cat-back");
+            for _ in 0..2 {
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+            }
+            assert!(cx.debug_bounds("categories").is_some());
         });
     }
     #[test]

@@ -239,8 +239,8 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
-                && ((mods.control && matches!(key, "b" | "s" | "o"))
-                    || (!mods.control && key == "escape"))
+                && ((mods.control && matches!(key, "b" | "s" | "o" | "g"))
+                    || (!mods.control && matches!(key, "escape" | "f6" | "f7" | "f8" | "f9")))
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
@@ -250,7 +250,9 @@ impl Desktop {
                     && !s.preview()
                     && !s.uncertain
                     && !s.import_page.closing
-                    && owner.update(cx, |s, cx| s.backup_key(key, cx))
+                    && owner.update(cx, |s, cx| {
+                        s.category_key(key, w, cx) || s.backup_key(key, cx)
+                    })
                 {
                     cx.stop_propagation();
                     return;
