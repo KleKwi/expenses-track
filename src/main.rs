@@ -1039,6 +1039,9 @@ impl Render for Desktop {
                     .child("小账本"),
             );
         for (index, page) in Page::ALL.into_iter().enumerate() {
+            if page == Page::Assistant {
+                continue;
+            }
             let active = page == self.page;
             nav = nav.child(
                 div()
@@ -1383,6 +1386,36 @@ impl Render for Desktop {
                         )
                     }),
             )
+            .when(!self.preview() && self.draft.is_none(), |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .left(px(if compact { 10. } else { 24. }))
+                        .bottom(px(if window.viewport_size().height < px(600.) {
+                            16.
+                        } else {
+                            82.
+                        }))
+                        .w(px(if compact { 108. } else { theme::SIDEBAR - 48. }))
+                        .h(px(46.))
+                        .id("assistant-launch")
+                        .debug_selector(|| "nav-2".into())
+                        .role(gpui::Role::Button)
+                        .aria_label("AI 助手")
+                        .aria_keyshortcuts("Control+3")
+                        .rounded(px(24.))
+                        .bg(rgb(theme::PRIMARY))
+                        .text_color(rgb(theme::ON_PRIMARY))
+                        .shadow_lg()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child("✦  AI 助手")
+                        .tip(self.hints(), "Ctrl+3")
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Page::Assistant, cx))),
+                )
+            })
             .when(self.draft.is_some(), |root| {
                 root.child(self.entry_modal(cx))
             });
@@ -1418,6 +1451,23 @@ mod native_ui {
         cx.run_until_parked();
     }
 
+    #[test]
+    fn launcher_clears_navigation() {
+        with_window(|_, _, cx| {
+            for (width, height) in [(720., 550.), (1440., 900.)] {
+                cx.simulate_resize(gpui::size(px(width), px(height)));
+                for id in ["nav-0", "nav-1", "nav-3", "nav-4"] {
+                    click(cx, id);
+                    let button = cx.debug_bounds("nav-2").unwrap();
+                    let last = cx.debug_bounds("nav-4").unwrap();
+                    assert!(
+                        button.top() >= last.bottom() && button.bottom() <= px(height),
+                        "{button:?} {last:?}"
+                    );
+                }
+            }
+        })
+    }
     #[test]
     fn ctrl_hold_hints() {
         with_window(|_, view, cx| {
