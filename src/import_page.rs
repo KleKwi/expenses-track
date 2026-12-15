@@ -249,7 +249,7 @@ impl Desktop {
                     .child(button("history-close", "返回导入").on_click(cx.listener(
                         |s, _, _, cx| {
                             s.import_page.history = None;
-                            s.import_page.message = "账本流水-v1 · 仅在本机处理".into();
+                            s.import_page.message.clear();
                             cx.notify()
                         },
                     )))
