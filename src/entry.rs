@@ -187,6 +187,10 @@ impl Desktop {
             let key = event.keystroke.key.as_str();
             if let Some(o) = owner.upgrade() {
                 let s = o.read(cx);
+                if s.overlays.outgoing.is_some() && s.draft.is_none() {
+                    cx.stop_propagation();
+                    return;
+                }
                 if s.draft.is_none() && s.keys.assistant_return.is_some() {
                     if !mods.shift
                         && !mods.alt
@@ -807,12 +811,19 @@ impl Desktop {
         } else if draft.ai {
             self.assistant.message = "AI 草稿已保存，请勿重复记账".into();
         }
+        self.overlays.outgoing = Some(draft);
     }
     fn close_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.as_ref().is_some_and(|d| d.ai) {
             self.assistant.message = "已放弃 AI 草稿，未入账".into();
         }
-        if let Some(handle) = self.draft.take().and_then(|d| d.restore) {
+        self.overlays.outgoing = self.draft.take();
+        if let Some(handle) = self
+            .overlays
+            .outgoing
+            .as_mut()
+            .and_then(|d| d.restore.take())
+        {
             window.focus(&handle, cx)
         } else {
             window.blur(cx)
@@ -884,8 +895,7 @@ impl Desktop {
             cx,
         );
     }
-    pub(super) fn entry_modal(&self, cx: &mut Context<Self>) -> Modal {
-        let draft = self.draft.as_ref().unwrap();
+    pub(super) fn entry_modal(&self, draft: &Draft, cx: &mut Context<Self>) -> Modal {
         let modal = Modal::new(if draft.deleting {
             "删除账单"
         } else if draft.original.is_some() {

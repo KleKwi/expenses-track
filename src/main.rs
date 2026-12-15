@@ -182,6 +182,12 @@ impl Filters {
     }
 }
 #[derive(Default)]
+struct OverlayMotion {
+    assistant: motion::Reveal,
+    entry: motion::Reveal,
+    outgoing: Option<entry::Draft>,
+}
+#[derive(Default)]
 struct KeyHints {
     assistant_return: Option<FocusHandle>,
     root: Option<FocusHandle>,
@@ -279,6 +285,7 @@ impl<T: ParentElement + Styled> KeyTip for T {}
 struct Desktop {
     keys: KeyHints,
     page_motion: motion::PageFade,
+    overlays: OverlayMotion,
     catalog: Catalog,
     settings: settings::Settings,
     assistant: assistant::Assistant,
@@ -1354,6 +1361,17 @@ impl Render for Desktop {
                 }
             }
         }
+        let now = cx.background_executor().now();
+        let assistant_open = self.keys.assistant_return.is_some();
+        let (assistant_alpha, assistant_moving) =
+            self.overlays.assistant.sample(assistant_open, now);
+        let (entry_alpha, entry_moving) = self.overlays.entry.sample(self.draft.is_some(), now);
+        if self.draft.is_some() || !entry_moving {
+            self.overlays.outgoing = None;
+        }
+        if assistant_moving || entry_moving {
+            window.request_animation_frame();
+        }
         let route = match self.page {
             Page::Import => self.import_page.route(),
             Page::Settings => self.settings.route(),
@@ -1853,7 +1871,7 @@ impl Render for Desktop {
                         }),
                 )
             })
-            .when(self.keys.assistant_return.is_some(), |root| {
+            .when(assistant_open || assistant_moving, |root| {
                 root.child(
                     div()
                         .absolute()
@@ -1883,7 +1901,14 @@ impl Render for Desktop {
                             div()
                                 .id("assistant-float")
                                 .occlude()
-                                .debug_selector(|| "assistant-float".into())
+                                .debug_selector(move || {
+                                    if assistant_open {
+                                        "assistant-float"
+                                    } else {
+                                        "assistant-exit"
+                                    }
+                                    .into()
+                                })
                                 .w(px(395.))
                                 .h(px(528.).min(window.viewport_size().height - px(65.)))
                                 .rounded(px(18.))
@@ -1923,12 +1948,38 @@ impl Render for Desktop {
                                 )
                                 .child(self.assistant_panel(cx)),
                         )
-                        .apply(|el| motion::modal("assistant-in", el, false)),
+                        .opacity(assistant_alpha)
+                        .when(!assistant_open, |p| {
+                            p.child(div().absolute().inset_0().occlude())
+                        }),
                 )
             })
-            .when(self.draft.is_some(), |root| {
-                root.child(self.entry_modal(cx))
-            });
+            .when_some(
+                self.draft.as_ref().or(self.overlays.outgoing.as_ref()),
+                |root, draft| {
+                    // The widget owns its entrance and focus scope. Fade only this local layer on exit.
+                    root.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .opacity(if self.draft.is_some() {
+                                1.
+                            } else {
+                                entry_alpha
+                            })
+                            .child(self.entry_modal(draft, cx))
+                            .when(self.draft.is_none(), |p| {
+                                p.child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .occlude()
+                                        .debug_selector(|| "entry-exit".into()),
+                                )
+                            }),
+                    )
+                },
+            );
         div()
             .size_full()
             .flex()
@@ -2085,6 +2136,42 @@ mod native_ui {
                 assert_eq!(s.assistant.retained_input(cx), "替换");
                 assert_eq!(s.assistant.visual_rows(cx), 1);
             });
+        });
+    }
+    #[test]
+    fn overlay_exit_reverses_and_cannot_save_twice() {
+        with_window(|worker, view, cx| {
+            let advance = |cx: &mut VisualTestContext, ms| {
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_millis(ms));
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+            };
+            click(cx, "nav-2");
+            advance(cx, 180);
+            click(cx, "assistant-close");
+            assert!(cx.debug_bounds("assistant-exit").is_some());
+            cx.simulate_keystrokes("ctrl-3");
+            cx.run_until_parked();
+            advance(cx, 200);
+            assert!(cx.debug_bounds("assistant-float").is_some());
+            click(cx, "assistant-close");
+            advance(cx, 150);
+            assert!(cx.debug_bounds("assistant-exit").is_none());
+            click(cx, "new-entry");
+            cx.simulate_input("15");
+            click(cx, "review");
+            advance(cx, 200);
+            click(cx, "done");
+            assert!(cx.debug_bounds("entry-exit").is_some());
+            click(cx, "done");
+            advance(cx, 160);
+            assert!(cx.debug_bounds("entry-exit").is_none());
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                1
+            );
         });
     }
     #[test]
@@ -2276,6 +2363,7 @@ mod native_ui {
                     applied: Filter::default(),
                     keys: Default::default(),
                     page_motion: Default::default(),
+                    overlays: Default::default(),
                     selected_row: None,
                     ledger_scroll: Default::default(),
                     pages: 1,
@@ -4198,7 +4286,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-keys:Default::default(),page_motion:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+keys:Default::default(),page_motion:Default::default(),overlays:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {

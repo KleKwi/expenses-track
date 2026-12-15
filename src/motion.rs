@@ -1,15 +1,12 @@
 //! Paint-only motion: keep the original button's layout, ID, accessibility and handlers.
 use gpui::{
-    A11ySubtreeBuilder, Animation, AnimationExt, App, Bounds, DispatchPhase, Div, Element,
-    ElementId, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, IntoElement,
-    LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, Stateful, Styled, Window,
-    accesskit, rgb,
+    A11ySubtreeBuilder, App, Bounds, DispatchPhase, Div, Element, ElementId, GlobalElementId,
+    Hitbox, InspectorElementId, InteractiveElement, LayoutId, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Rgba, Stateful, Styled, Window, accesskit, rgb,
 };
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+#[cfg(test)]
+use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 /// Keep the outgoing tree mounted for this long; the owner controls removal and input.
 pub const EXIT_MS: u64 = 120;
@@ -52,25 +49,46 @@ fn route_changes_do_not_flash_or_restart_on_data_updates() {
     );
 }
 
-pub fn modal(
-    id: impl Into<ElementId>,
-    el: impl Styled + IntoElement + 'static,
-    exiting: bool,
-) -> impl IntoElement {
-    fade(id, el, exiting, 160)
+/// A local clock, not a delayed close callback: reopening cancels the outgoing frame.
+#[derive(Default)]
+pub struct Reveal {
+    state: Option<(bool, Instant, f32)>,
 }
-
-fn fade(
-    id: impl Into<ElementId>,
-    el: impl Styled + IntoElement + 'static,
-    exiting: bool,
-    enter_ms: u64,
-) -> impl IntoElement {
-    let duration = Duration::from_millis(if exiting { EXIT_MS } else { enter_ms });
-    el.with_animation(id, Animation::new(duration), move |el, t| {
-        let t = t.clamp(0., 1.);
-        el.opacity(if exiting { 1. - t * t } else { ease(t) })
-    })
+impl Reveal {
+    pub fn sample(&mut self, open: bool, now: Instant) -> (f32, bool) {
+        let (was, start, from) = *self.state.get_or_insert((open, now, 0.));
+        let ms = if was { 160. } else { EXIT_MS as f32 };
+        let t = (now.saturating_duration_since(start).as_secs_f32() * 1000. / ms).min(1.);
+        let alpha = if was {
+            from + (1. - from) * ease(t)
+        } else {
+            from * (1. - t * t * (3. - 2. * t))
+        };
+        if was != open {
+            self.state = Some((open, now, alpha));
+        }
+        (alpha, if open { alpha < 1. } else { alpha > 0. })
+    }
+}
+#[cfg(test)]
+#[test]
+fn reveal_reverses_from_current_frame() {
+    let now = Instant::now();
+    let mut fade = Reveal::default();
+    assert_eq!(fade.sample(false, now), (0., false));
+    fade.sample(true, now);
+    let mid = now + Duration::from_millis(55);
+    let a = fade.sample(true, mid);
+    assert!(a.0 > 0. && a.0 < 1.);
+    assert_eq!(fade.sample(false, mid), a);
+    let later = mid + Duration::from_millis(55);
+    let b = fade.sample(false, later);
+    assert!(b.0 < a.0);
+    assert_eq!(fade.sample(true, later), b);
+    assert_eq!(
+        fade.sample(true, later + Duration::from_millis(160)),
+        (1., false)
+    );
 }
 
 fn ease(t: f32) -> f32 {
