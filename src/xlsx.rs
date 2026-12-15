@@ -72,6 +72,8 @@ fn inspect(bytes: &[u8], mut remaining: u64, parts: usize) -> Result<(), &'stati
 use super::{MAX_COLUMNS, MAX_FIELD, MAX_ROWS, SourceRow};
 use calamine::{DataRef, Reader, Xlsx};
 
+const FIELD_ERROR: &str = "单元格无效或超过 8192 字节";
+
 pub fn read_xlsx(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
     const INVALID: &str = "工作表无法解析，请重新导出 XLSX";
     let bytes = check_xlsx(reader)?;
@@ -120,7 +122,8 @@ pub fn read_xlsx(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
             }
             DataRef::Empty => continue,
             DataRef::String(s) | DataRef::DateTimeIso(s) => s,
-            DataRef::SharedString(s) if s.len() <= MAX_FIELD => s.to_owned(),
+            DataRef::SharedString(s) if s.len() > MAX_FIELD => return Err(FIELD_ERROR),
+            DataRef::SharedString(s) => s.to_owned(),
             DataRef::Int(n) => n.to_string(),
             DataRef::Float(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{n:.0}"),
             DataRef::DateTime(d) if d.is_datetime() => {
@@ -130,7 +133,7 @@ pub fn read_xlsx(reader: impl Read) -> Result<Vec<SourceRow>, &'static str> {
             _ => return Err("存在无法精确读取的单元格，请将金额和交易号以文本格式导出"),
         };
         if value.len() > MAX_FIELD || value.contains('\0') {
-            return Err("单元格无效或超过 8192 字节");
+            return Err(FIELD_ERROR);
         }
         budget = budget
             .checked_sub(value.len())
@@ -403,6 +406,9 @@ pub(crate) mod tests {
         ))
     }
     fn sheet_package(rows: &str) -> Vec<u8> {
+        sheet_with_strings(rows, None)
+    }
+    fn sheet_with_strings(rows: &str, strings: Option<&str>) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let sheet = format!("<worksheet><sheetData>{rows}</sheetData></worksheet>");
         for (path, xml) in [
@@ -420,7 +426,7 @@ pub(crate) mod tests {
                 r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             ("xl/worksheets/sheet1.xml", sheet.as_str()),
-        ] {
+        ].into_iter().chain(strings.map(|xml| ("xl/sharedStrings.xml", xml))) {
             zip.start_file(path, zip::write::SimpleFileOptions::default())
                 .unwrap();
             zip.write_all(xml.as_bytes()).unwrap();
@@ -585,6 +591,28 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn field_limit_matches_for_inline_and_shared_text() {
+        for extra in [0, 1] {
+            let text = "中".repeat(2730) + &"x".repeat(2 + extra);
+            assert_eq!(text.len(), MAX_FIELD + extra);
+            let shared = sheet_with_strings(
+                r#"<row r="1"><c r="B1" t="s"><v>0</v></c></row>"#,
+                Some(&format!("<sst><si><t>{text}</t></si></sst>")),
+            );
+            let inline = sheet_package(&format!(
+                r#"<row r="1"><c r="B1" t="inlineStr"><is><t>{text}</t></is></c></row>"#
+            ));
+            for book in [shared, inline] {
+                let result = read_xlsx(book.as_slice());
+                if extra == 0 {
+                    assert_eq!(result.unwrap()[0].fields[1], text);
+                } else {
+                    assert_eq!(result.err(), Some(FIELD_ERROR));
+                }
+            }
+        }
+    }
     #[test]
     fn sparse_sheet() {
         let rows =
