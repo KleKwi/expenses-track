@@ -194,7 +194,15 @@ impl Desktop {
                 cx.stop_propagation();
                 return;
             }
-            if key == "f9" && !mods.shift && !mods.alt && !mods.platform && !mods.function {
+            let row_key = !mods.control
+                && matches!(key, "f8" | "f2")
+                && owner.upgrade().is_some_and(|o| o.read(cx).draft.is_none());
+            if (row_key || key == "f9")
+                && !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+            {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
                 if s.page != crate::Page::Ledger
@@ -207,17 +215,21 @@ impl Desktop {
                     return;
                 }
                 owner.update(cx, |s, cx| {
-                    if mods.control {
-                        if let Some(row) = s.refund_target.and_then(|i| s.rows.get(i)).cloned() {
-                            s.open_refund(&row, w, cx);
+                    if mods.control || key == "f2" {
+                        if let Some(row) = s.selected_row.and_then(|i| s.rows.get(i)).cloned() {
+                            if key == "f2" {
+                                s.open_row(&row, false, w, cx);
+                            } else {
+                                s.open_refund(&row, w, cx);
+                            }
                         }
                     } else {
                         let n = s.rows.len();
-                        let start = s.refund_target.map_or(0, |i| i + 1);
-                        s.refund_target = (0..n)
-                            .map(|i| (start + i) % n)
-                            .find(|&i| !s.rows[i].income && s.rows[i].special.is_none());
-                        if let Some(i) = s.refund_target {
+                        let start = s.selected_row.map_or(0, |i| i + 1);
+                        s.selected_row = (0..n).map(|i| (start + i) % n).find(|&i| {
+                            key == "f8" || (!s.rows[i].income && s.rows[i].special.is_none())
+                        });
+                        if let Some(i) = s.selected_row {
                             s.ledger_scroll.1.scroll_to_item(i);
                         }
                         cx.notify();

@@ -95,7 +95,7 @@ struct Desktop {
     overview: Option<expenses_track::storage::Matches>,
     filters: Filters,
     applied: Filter,
-    refund_target: Option<usize>,
+    selected_row: Option<usize>,
     ledger_scroll: (Filter, ScrollHandle),
     pages: usize,
     worker: Option<std::sync::Arc<Worker>>,
@@ -208,7 +208,7 @@ impl Desktop {
                         if this.ledger_scroll.0 != this.applied {
                             this.ledger_scroll = (this.applied.clone(), ScrollHandle::new());
                         }
-                        this.refund_target = None;
+                        this.selected_row = None;
                         this.rows = std::mem::take(&mut result.rows);
                         if saving {
                             this.draft = None;
@@ -788,7 +788,7 @@ impl Render for Desktop {
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
                                 |panel| {
-                                    panel.when(self.rows.iter().any(|r|!r.income && r.special.is_none()),|p|p.child("F9 选择本页下一笔支出 · Ctrl+F9 记退款")).child(
+                                    panel.child("F8 下一笔 · F2 编辑 · F9 下一笔支出 · Ctrl+F9 记退款").child(
                                 div()
                                     .id(("real-entries", self.applied.page))
                                             .track_scroll(&self.ledger_scroll.1)
@@ -797,7 +797,7 @@ impl Render for Desktop {
                                     .overflow_y_scroll()
                                     .children(self.rows.iter().enumerate().map(|(index, e)| {
                                         let edit = e.clone();
-                                        let delete = e.clone();let parent=e.clone();let selected=self.refund_target==Some(index);
+                                        let delete = e.clone();let parent=e.clone();let selected=self.selected_row==Some(index);
                                         div()
                                             .flex()
                                             .items_center()
@@ -816,12 +816,12 @@ e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
                                                 e.fen / 100,
                                                 e.fen % 100
                                             ))
-.when(!e.income && e.special.is_none(),|el|el.child(div().id(("refund-row",index)).cursor_pointer().text_color(rgb(theme::BRAND)).child(if selected {"▶ 记退款 Ctrl+F9"}else{"记退款"}).on_click(cx.listener(move |this,_,w,cx|this.open_refund(&parent,w,cx)))))
+.when(!e.income && e.special.is_none(),|el|el.child(div().id(("refund-row",index)).cursor_pointer().text_color(rgb(theme::BRAND)).child("记退款").on_click(cx.listener(move |this,_,w,cx|this.open_refund(&parent,w,cx)))))
 .child(div().id(("edit", index))
                                                     .debug_selector(move || format!("edit-{index}"))
                                                     .cursor_pointer()
                                                     .text_color(rgb(theme::BRAND))
-                                                    .child("编辑")
+                                                    .child(if selected {"▶ 编辑"}else{"编辑"})
                                                     .on_click(cx.listener(
                                                         move |this, _, w, cx| {
                                                             this.open_row(&edit, false, w, cx)
@@ -991,7 +991,7 @@ mod native_ui {
                     rows: vec![],
                     filters: Filters::new(cx),
                     applied: Filter::default(),
-                    refund_target: None,
+                    selected_row: None,
                     ledger_scroll: Default::default(),
                     pages: 1,
                     catalog: Default::default(),
@@ -2156,6 +2156,37 @@ mod native_ui {
         });
     }
     #[test]
+    fn keyboard_edit_income() {
+        with_window(|worker, view, cx| {
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            cx.simulate_keystrokes("ctrl-n");
+            cx.run_until_parked();
+            cx.simulate_input("15");
+            cx.simulate_keystrokes("f6 ctrl-t ctrl-r");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-s");
+            cx.run_until_parked();
+            let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            let before = rows();
+            cx.simulate_keystrokes("f2");
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            cx.simulate_keystrokes("f8 f2");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            cx.simulate_input("工资补记");
+            cx.simulate_keystrokes("ctrl-r");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-s");
+            cx.run_until_parked();
+            let after = rows();
+            assert_eq!(after.len(), 1);
+            assert_eq!(after[0].id, before[0].id);
+            assert!(after[0].income);
+            assert_eq!(after[0].note, "工资补记");
+        });
+    }
+    #[test]
     fn keyboard_linked_refund() {
         with_window(|worker, view, cx| {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
@@ -2515,7 +2546,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),refund_target:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {
