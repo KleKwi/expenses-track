@@ -215,7 +215,8 @@ impl Desktop {
                 && matches!(key, "f8" | "f2")
                 && owner.upgrade().is_some_and(|o| o.read(cx).draft.is_none());
             let paging = mods.control && matches!(key, "pageup" | "pagedown");
-            if (paging || row_key || delete_key || key == "f9")
+            let search = mods.control && key == "f";
+            if (search || paging || row_key || delete_key || key == "f9")
                 && !mods.shift
                 && !mods.alt
                 && !mods.platform
@@ -230,6 +231,11 @@ impl Desktop {
                     || s.draft.is_some()
                     || s.preview()
                 {
+                    return;
+                }
+                if search {
+                    w.focus(&s.filters.keyword.focus_handle(cx), cx);
+                    cx.stop_propagation();
                     return;
                 }
                 owner.update(cx, |s, cx| {

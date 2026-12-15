@@ -591,7 +591,7 @@ impl Desktop {
             .flex()
             .items_center()
             .gap_3()
-            .child("商户 / 备注")
+            .child("商户/备注 Ctrl+F")
             .child(
                 div()
                     .w(px(200.))
@@ -2059,7 +2059,8 @@ mod native_ui {
                     assert_eq!(cx.debug_bounds("edit-29"), Some(last));
                     click(cx, "action-0");
                     assert_eq!(cx.debug_bounds("edit-29"), Some(last));
-                    click(cx, "keyword");
+                    cx.simulate_keystrokes("ctrl-f");
+                    cx.run_until_parked();
                     cx.simulate_input("晚饭");
                     click(cx, "action-0");
                     view.read_with(cx, |s, _| {
