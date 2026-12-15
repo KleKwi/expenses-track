@@ -685,14 +685,19 @@ impl Desktop {
                                 ),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_color(rgb(0xb42318))
-                            .id("entry-error")
-                            .when_some(draft.error, |el, message| {
-                                el.role(Role::Alert).aria_label(message).child(message)
-                            }),
-                    ),
+                    .child(div().text_color(rgb(0xb42318)).id("entry-error").when_some(
+                        draft.error,
+                        |el, message| {
+                            el.role(Role::Alert)
+                                .aria_label(message)
+                                // Windows raises LiveRegionChanged only for named live nodes.
+                                .a11y_synthetic_children(|tree| {
+                                    tree.parent_node()
+                                        .set_live(gpui::accesskit::Live::Assertive);
+                                })
+                                .child(message)
+                        },
+                    )),
             )
             .footer(
                 div()
