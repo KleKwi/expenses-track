@@ -607,12 +607,20 @@ impl Desktop {
                             .id(("metric", kind))
                             .debug_selector(move || format!("metric-{kind}"))
                             .flex_1()
+                            .min_h(px(122.))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .gap_2()
+                            .border_1()
+                            .border_color(rgb(theme::LINE))
                             .min_w(px(48. + 13. * amount.chars().count() as f32))
                             .cursor_pointer()
                             .rounded(px(theme::RADIUS))
                             .p_4()
                             .bg(rgb(theme::SURFACE))
                             .hover(|s| s.bg(rgb(theme::SELECTED)))
+                            .text_color(rgb(0xc2cbdb))
                             .caption(self.hints(), label)
                             .child(
                                 div()
@@ -623,7 +631,11 @@ impl Desktop {
                                         _ => theme::INK,
                                     }))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_xl()
+                                    .text_size(px(if amount.chars().count() <= 10 {
+                                        28.
+                                    } else {
+                                        20.
+                                    }))
                                     .whitespace_nowrap()
                                     .child(amount),
                             )
@@ -634,17 +646,30 @@ impl Desktop {
                     div()
                         .debug_selector(|| "metric-3".into())
                         .flex_1()
+                        .min_h(px(122.))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .gap_2()
+                        .border_1()
+                        .border_color(rgb(theme::LINE))
                         .min_w(px(202f32.max(48. + 13. * average.chars().count() as f32)))
                         .rounded(px(theme::RADIUS))
                         .p_4()
                         .bg(rgb(theme::SURFACE))
+                        .text_color(rgb(0xc2cbdb))
                         .child(period)
                         .child(
                             div()
                                 .debug_selector(|| "total-3".into())
-                                .text_xl()
+                                .text_size(px(if average.chars().count() <= 10 {
+                                    28.
+                                } else {
+                                    20.
+                                }))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .whitespace_nowrap()
+                                .text_color(rgb(theme::INK))
                                 .child(average),
                         ),
                 ),
@@ -660,7 +685,13 @@ impl Desktop {
                 .border_color(rgb(theme::LINE))
                 .rounded(px(theme::RADIUS))
                 .p_4()
-                .child(div().text_base().mb_2().child(title))
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .mb_3()
+                        .child(title),
+                )
         };
         let shares = ranks.iter().all(|r| r.tenths.is_some()) && m.expense > 0 && !ranks.is_empty();
         let mut composition = block("支出构成");
@@ -773,8 +804,20 @@ impl Desktop {
                 ))
         }));
         panel
-            .child(div().flex().gap_4().child(composition).child(daily))
-            .child(div().flex().gap_4().child(rank).child(recent))
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(composition)
+                    .child(daily.flex_grow(58. / 42.)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(rank)
+                    .child(recent.flex_grow(58. / 42.)),
+            )
             .when(!m.daily.is_empty(), |p| {
                 p.child(block("每日明细").child(
                     div().flex().flex_wrap().children(
@@ -1049,18 +1092,26 @@ impl Desktop {
         div()
             .id(("transaction-detail", index))
             .debug_selector(move || format!("detail-{index}"))
-            .w(px(276.))
+            .w(px(315.))
             .flex_shrink_0()
             .h_full()
             .overflow_y_scroll()
             .rounded(px(theme::RADIUS))
             .bg(rgb(theme::SURFACE))
             .p_4()
-            .child(div().text_color(rgb(theme::MUTED)).child("交易详情"))
+            .border_1()
+            .border_color(rgb(theme::LINE))
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("交易详情"),
+            )
             .child(
                 div()
                     .mt_3()
-                    .text_xl()
+                    .text_2xl()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(color))
                     .child(format!("{sign}{}", yuan(row.fen as i128))),
             )
@@ -1155,6 +1206,8 @@ impl Render for Desktop {
                                 .child("账"),
                         )
                     })
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(theme::INK))
                     .child("小账本"),
             );
         for (index, page) in Page::ALL.into_iter().enumerate() {
@@ -1192,7 +1245,9 @@ impl Render for Desktop {
                     .child(
                         div()
                             .debug_selector(move || format!("nav-title-{index}"))
-                            .when(active, |el| el.underline())
+                            .when(active, |el| {
+                                el.font_weight(gpui::FontWeight::SEMIBOLD).underline()
+                            })
                             .whitespace_nowrap()
                             .child(page.title()),
                     )
@@ -1298,7 +1353,12 @@ impl Render for Desktop {
                             .flex_shrink_0()
                             .border_b_1()
                             .border_color(rgb(theme::LINE))
-                            .child(div().text_lg().child(self.page.title()))
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(self.page.title()),
+                            )
                             .child(div().flex_1())
                             .when(!self.preview(), |bar| {
                                 bar.child(
@@ -1466,6 +1526,9 @@ impl Render for Desktop {
                             let wide = window.viewport_size().width >= px(1180.);
                             let list = div()
                                 .id(("real-entries", self.applied.page))
+                                .bg(rgb(theme::SURFACE))
+                                .border_1()
+                                .border_color(rgb(theme::LINE))
                                 .track_scroll(&self.ledger_scroll.1)
                                 .flex_1()
                                 .min_h_0()
@@ -1520,6 +1583,8 @@ impl Render for Desktop {
                                         .child(
                                             div()
                                                 .max_w(px(88.))
+                                                .border_1()
+                                                .border_color(rgb(theme::LINE))
                                                 .rounded_md()
                                                 .px_2()
                                                 .py_1()
@@ -1698,13 +1763,17 @@ impl Render for Desktop {
                         .aria_label("AI 助手")
                         .aria_keyshortcuts("Control+3")
                         .rounded(px(24.))
-                        .bg(rgb(theme::PRIMARY))
+                        .bg(rgb(0x304f9b))
+                        .border_1()
+                        .border_color(rgb(0x557eda))
+                        .hover(|s| s.bg(rgb(0x355aab)))
                         .text_color(rgb(theme::ON_PRIMARY))
                         .shadow_lg()
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .justify_center()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child("✦  AI 助手")
                         .tip(self.hints(), "Ctrl+3")
                         .on_click(cx.listener(|s, _, w, cx| s.toggle_assistant(w, cx))),
@@ -1731,9 +1800,9 @@ impl Render for Desktop {
                                 .w(px(395.))
                                 .h(px(528.).min(window.viewport_size().height - px(65.)))
                                 .rounded(px(18.))
-                                .bg(rgb(theme::SURFACE))
+                                .bg(rgb(0x171f2e))
                                 .border_1()
-                                .border_color(rgb(theme::LINE))
+                                .border_color(rgb(0x435574))
                                 .shadow_lg()
                                 .flex()
                                 .flex_col()
@@ -1752,6 +1821,8 @@ impl Render for Desktop {
                                                 .aria_label("收起助手")
                                                 .cursor_pointer()
                                                 .p_2()
+                                                .rounded_md()
+                                                .hover(|s| s.bg(rgb(theme::SELECTED)))
                                                 .child("收起 ×")
                                                 .tip(self.hints(), "Esc")
                                                 .on_click(cx.listener(|s, _, w, cx| {
