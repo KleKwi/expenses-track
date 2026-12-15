@@ -20,6 +20,12 @@ struct Fields {
     menu: Option<Menu>,
 }
 impl Fields {
+    fn select_date(&mut self, date: (i32, u32, u32)) {
+        self.date = Some(date);
+        self.month = Some((date.0, date.1));
+        self.menu = None;
+    }
+
     fn from_catalog(catalog: &Catalog, original: Option<&Row>) -> Self {
         let mut f = Self::default();
         for c in &catalog.items {
@@ -504,8 +510,7 @@ impl Desktop {
                                     .map(|day| crate::calendar::adjacent(day, key == "down"))
                             };
                             if let Some(date) = selected {
-                                d.fields.date = Some(date);
-                                d.fields.month = Some((date.0, date.1));
+                                d.fields.select_date(date);
                                 d.error = None;
                             } else {
                                 d.error = Some("无法读取本地日期，请手动选择");
@@ -1020,8 +1025,9 @@ impl Desktop {
             }),
             cx.listener(|this, date: &Option<(i32, u32, u32)>, _, cx| {
                 let f = &mut this.draft.as_mut().unwrap().fields;
-                f.date = *date;
-                f.menu = None;
+                if let Some(date) = *date {
+                    f.select_date(date);
+                }
                 cx.notify()
             }),
         )
@@ -1254,6 +1260,18 @@ mod tests {
             f.summary("0.29").unwrap(),
             "2026-12-14 · 收入 · 工资 · ¥0.29"
         );
+    }
+    #[test]
+    fn selecting_entry_date_replaces_browsed_month() {
+        let mut fields = Fields {
+            month: Some((2025, 12)),
+            menu: Some(super::Menu::Date),
+            ..Default::default()
+        };
+        fields.select_date((2026, 1, 1));
+        assert_eq!(fields.date, Some((2026, 1, 1)));
+        assert_eq!(fields.month, Some((2026, 1)));
+        assert!(fields.menu.is_none());
     }
     #[test]
     fn review_requires_date_and_exact_amount() {
