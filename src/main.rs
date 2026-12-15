@@ -1831,6 +1831,18 @@ impl Render for Desktop {
                         .occlude()
                         .flex()
                         .items_end()
+                        .child(
+                            div()
+                                .id("assistant-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    if s.keys.assistant_return.is_some() && s.draft.is_none() {
+                                        s.toggle_assistant(w, cx)
+                                    }
+                                })),
+                        )
                         .pl(px(if compact { 140. } else { 238. }))
                         .pb(px(if window.viewport_size().height < px(700.) {
                             12.
@@ -1840,6 +1852,7 @@ impl Render for Desktop {
                         .child(
                             div()
                                 .id("assistant-float")
+                                .occlude()
                                 .debug_selector(|| "assistant-float".into())
                                 .w(px(395.))
                                 .h(px(528.).min(window.viewport_size().height - px(65.)))
@@ -2014,6 +2027,25 @@ mod native_ui {
                 assert!(s.applied == Filter::default());
             });
         })
+    }
+    #[test]
+    fn assistant_outside_click_only_dismisses() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-2");
+            cx.simulate_input("午餐 32 元");
+            cx.run_until_parked();
+            let p = cx.debug_bounds("assistant-float").unwrap().origin;
+            cx.simulate_click(p + point(px(30.), px(24.)), Modifiers::default());
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("assistant-float").is_some());
+            click(cx, "new-entry");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("assistant-float").is_none());
+            view.read_with(cx, |s, cx| {
+                assert!(s.draft.is_none());
+                assert_eq!(s.assistant.retained_input(cx), "午餐 32 元");
+            });
+        });
     }
     #[test]
     fn assistant_overlay_keeps_page() {
