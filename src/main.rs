@@ -1200,7 +1200,14 @@ impl Render for Desktop {
                             .child(message.to_owned())
                     })
                     .when(self.page == Page::Settings && !self.preview(), |p| {
-                        p.child(self.settings_panel(cx))
+                        p.child(
+                            div()
+                                .id("settings-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(self.settings_panel(!compact, cx)),
+                        )
                     })
                     .when(self.page == Page::Assistant && !self.preview(), |p| {
                         p.child(self.assistant_panel(cx))
@@ -1566,6 +1573,24 @@ mod native_ui {
         }
         Arc::try_unwrap(worker).ok().unwrap().shutdown().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn settings_responsive_sections() {
+        with_window(|_, _, cx| {
+            click(cx, "nav-4");
+            for width in [720., 1024., 1440.] {
+                cx.simulate_resize(gpui::size(px(width), px(720.)));
+                cx.run_until_parked();
+                let data = cx.debug_bounds("data-panel").unwrap();
+                let model = cx.debug_bounds("config-switch").unwrap();
+                assert!(model.right() <= px(width) && data.right() <= px(width));
+                if width < 960. {
+                    assert!(data.bottom() <= model.top())
+                } else {
+                    assert!(data.right() <= model.left())
+                }
+            }
+        })
     }
     #[test]
     fn settings_category_toggle() {
