@@ -509,6 +509,41 @@ impl Desktop {
             cx.notify();
         }
     }
+    pub(super) fn assistant_details(&mut self, cx: &mut Context<Self>) {
+        let v = self;
+        if v.busy || v.worker.is_none() || v.assistant.running.is_some() {
+            return;
+        }
+        let Some(answer) = v.assistant.answer.as_ref() else {
+            return;
+        };
+        if answer.stale {
+            if let Some(w) = v.worker.clone() {
+                v.assistant.recalculate(w, cx);
+                cx.notify()
+            }
+            return;
+        }
+        v.applied = answer.filter.clone();
+        v.filters = crate::Filters::new(cx);
+        v.filters.kind = 1;
+        v.filters.category = v
+            .category_names()
+            .iter()
+            .position(|name| Some(name.as_str()) == v.applied.category.as_deref())
+            .map_or(0, |i| i + 1);
+        v.filters.dates = [&v.applied.start, &v.applied.end].map(|s| {
+            let mut parts = s.as_ref()?.split('-');
+            Some((
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+            ))
+        });
+        v.rows.clear();
+        v.assistant.message = "正在核对账本版本…".into();
+        v.request(None, cx)
+    }
     pub(super) fn manual_from_assistant(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy
             || self.worker.is_none()
@@ -629,46 +664,11 @@ impl Desktop {
                         .debug_selector(|| "ai-details".into())
                         .cursor_pointer()
                         .child(if answer.stale {
-                            "重新计算（仅本地）"
+                            "重新计算（仅本地） F5"
                         } else {
-                            "查看账单明细"
+                            "查看账单明细 F5"
                         })
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            if v.busy || v.worker.is_none() || v.assistant.running.is_some() {
-                                return;
-                            }
-                            let Some(answer) = v.assistant.answer.as_ref() else {
-                                return;
-                            };
-                            if answer.stale {
-                                if let Some(w) = v.worker.clone() {
-                                    v.assistant.recalculate(w, cx);
-                                    cx.notify()
-                                }
-                                return;
-                            }
-                            v.applied = answer.filter.clone();
-                            v.filters = crate::Filters::new(cx);
-                            v.filters.kind = 1;
-                            v.filters.category = v
-                                .category_names()
-                                .iter()
-                                .position(|name| {
-                                    Some(name.as_str()) == v.applied.category.as_deref()
-                                })
-                                .map_or(0, |i| i + 1);
-                            v.filters.dates = [&v.applied.start, &v.applied.end].map(|s| {
-                                let mut parts = s.as_ref()?.split('-');
-                                Some((
-                                    parts.next()?.parse().ok()?,
-                                    parts.next()?.parse().ok()?,
-                                    parts.next()?.parse().ok()?,
-                                ))
-                            });
-                            v.rows.clear();
-                            v.assistant.message = "正在核对账本版本…".into();
-                            v.request(None, cx)
-                        })),
+.on_click(cx.listener(|v, _, _, cx| v.assistant_details(cx))),
                 )
             })
     }

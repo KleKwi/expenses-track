@@ -1325,14 +1325,17 @@ mod native_ui {
                 .recv()
                 .unwrap()
                 .unwrap();
-            click(cx, "ai-details");
+            cx.simulate_keystrokes("f5");
+            cx.run_until_parked();
             view.read_with(cx, |s, _| {
                 assert_eq!(s.page, Page::Assistant);
                 assert!(s.assistant.message.contains("过期"))
             });
-            click(cx, "ai-details");
+            cx.simulate_keystrokes("f5");
+            cx.run_until_parked();
             view.read_with(cx, |s, _| assert!(s.assistant.message.contains("已在本地")));
-            click(cx, "ai-details");
+            cx.simulate_keystrokes("f5");
+            cx.run_until_parked();
             view.read_with(cx, |s, _| {
                 assert_eq!(s.page, Page::Ledger);
                 assert_eq!(s.rows.len(), 1);
