@@ -1354,6 +1354,7 @@ mod native_ui {
                 click(cx, "ai-manual");
                 click(cx, "discard");
                 view.read_with(cx, |s, cx| {
+                    assert_eq!(s.assistant.message, error);
                     assert_eq!(s.assistant.retained_input(cx), "午餐12.99")
                 });
                 assert!(rows().is_empty());
@@ -1371,6 +1372,10 @@ mod native_ui {
             let saved = rows();
             assert_eq!(saved.len(), 1);
             assert_eq!(saved[0].fen, 1299);
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.assistant.message, "手动记账已保存，请勿重复记账");
+                assert_eq!(s.assistant.retained_input(cx), "午餐12.99");
+            });
         });
     }
     #[test]

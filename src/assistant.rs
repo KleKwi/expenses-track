@@ -573,7 +573,10 @@ impl Desktop {
                     .cursor_pointer().text_color(rgb(theme::BRAND))
                     .child("转手动记账 · 保留原输入，不发送请求")
                     .on_click(cx.listener(|v,_,w,cx|{
-                        if !v.busy && v.worker.is_some() && v.assistant.running.is_none() && v.assistant.ready.is_none(){v.open_entry(w,cx);}
+                        if !v.busy && v.worker.is_some() && v.assistant.running.is_none() && v.assistant.ready.is_none() && v.draft.is_none(){
+                        v.open_entry(w,cx);
+                        if let Some(draft) = &mut v.draft { draft.assistant_manual = true; }
+                    }
                     })))
             })
             .when_some(a.answer.as_ref(), |p, answer| {

@@ -117,6 +117,7 @@ pub(super) struct Draft {
     review: Option<String>,
     operation: String,
     ai: bool,
+    pub(super) assistant_manual: bool,
     original: Option<Row>,
     deleting: bool,
 }
@@ -422,6 +423,7 @@ impl Desktop {
                 error: None,
                 review: None,
                 ai: false,
+                assistant_manual: false,
                 original: None,
                 deleting: false,
                 operation: format!(
@@ -553,7 +555,12 @@ impl Desktop {
         cx.notify();
     }
     pub(super) fn finish_saved_draft(&mut self) {
-        if self.draft.take().is_some_and(|d| d.ai) {
+        let Some(draft) = self.draft.take() else {
+            return;
+        };
+        if draft.assistant_manual {
+            self.assistant.message = "手动记账已保存，请勿重复记账".into();
+        } else if draft.ai {
             self.assistant.message = "AI 草稿已保存，请勿重复记账".into();
         }
     }
