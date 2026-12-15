@@ -239,6 +239,28 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
+                && ((mods.control && key == "f") || (!mods.control && key == "f4"))
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page == crate::Page::Assistant
+                    && s.draft.is_none()
+                    && !s.preview()
+                    && !s.uncertain
+                {
+                    if key == "f" {
+                        w.focus(&s.assistant_focus(cx), cx);
+                    } else {
+                        owner.update(cx, |s, cx| s.cancel_assistant_wait(cx));
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            if !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
                 && ((mods.control && matches!(key, "o" | "h"))
                     || (!mods.control && key == "escape"))
             {

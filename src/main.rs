@@ -1460,6 +1460,21 @@ mod native_ui {
     fn assistant_requires_authorization() {
         with_window(|worker, view, cx| {
             click(cx, "nav-2");
+            cx.simulate_keystrokes("ctrl-f");
+            cx.run_until_parked();
+            cx.simulate_input("午餐");
+            let reply = view.update(cx, |s, cx| {
+                assert_eq!(s.assistant.retained_input(cx), "午餐");
+                cx.notify();
+                s.assistant.pending_reply()
+            });
+            cx.run_until_parked();
+            cx.simulate_keystrokes("f4");
+            cx.run_until_parked();
+            view.update(cx, |s, cx| {
+                reply(&mut s.assistant, cx);
+                assert_eq!(s.assistant.retained_input(cx), "午餐");
+            });
             click(cx, "ai-action");
             view.update(cx, |s, cx| {
                 assert!(s.assistant.message.contains("设置"));

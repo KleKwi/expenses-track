@@ -494,6 +494,15 @@ impl Assistant {
     }
 }
 impl Desktop {
+    pub(super) fn assistant_focus(&self, cx: &App) -> FocusHandle {
+        self.assistant.input.focus_handle(cx)
+    }
+    pub(super) fn cancel_assistant_wait(&mut self, cx: &mut Context<Self>) {
+        if self.assistant.running.take().is_some() {
+            self.assistant.message = "已取消等待，已发送的内容无法撤回".into();
+            cx.notify();
+        }
+    }
     pub(super) fn assistant_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.assistant;
         let destination = a
@@ -502,7 +511,7 @@ impl Desktop {
             .map(|(t, _)| format!("发送至 {} · {}", t.destination(), "单笔记账 / 支出问题解析"))
             .unwrap_or_else(|| "未授权 · 不会发送数据".into());
         let label = if a.running.is_some() {
-            "取消等待"
+            "取消等待 F4"
         } else if a.ready.is_some() {
             "核对草稿"
         } else {
@@ -515,7 +524,7 @@ impl Desktop {
             .p_6()
             .bg(rgb(theme::SURFACE))
             .rounded(px(theme::RADIUS))
-            .child("记一笔或查支出 · 例如：上月餐饮花了多少？")
+            .child("记一笔或查支出 Ctrl+F · 例如：上月餐饮花了多少？")
             .child(a.input.clone())
             .child(
                 div()
@@ -536,7 +545,7 @@ impl Desktop {
                     .child(label)
                     .on_click(cx.listener(|v, _, w, cx| {
                         if v.assistant.running.is_some() {
-                            v.assistant.running=None;v.assistant.message="已取消等待，已发送的内容无法撤回".into();
+                            v.cancel_assistant_wait(cx);
                         } else if let Some((source, e)) = v.assistant.ready.take() {
                             if source != v.assistant.input.read(cx).text() {
                                 v.assistant.message = "输入已变更，请重新发送".into()
