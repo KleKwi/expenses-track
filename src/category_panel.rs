@@ -4,6 +4,7 @@ const SIZE: usize = 5;
 pub(crate) struct Editor {
     income: bool,
     page: usize,
+    cursor: usize,
     form: Option<Form>,
 }
 enum Form {
@@ -21,6 +22,7 @@ impl Desktop {
         self.settings.stage = Stage::Categories(Editor {
             income: false,
             page: 0,
+            cursor: 0,
             form: None,
         });
         self.category_job(None, cx)
@@ -86,12 +88,60 @@ impl Desktop {
         .detach();
         cx.notify();
     }
+    fn category_row(&mut self, i: usize, rename: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || i >= SIZE {
+            return;
+        }
+        let Stage::Categories(e) = &mut self.settings.stage else {
+            return;
+        };
+        if e.form.is_some() {
+            return;
+        }
+        let Some(t) = e.items(&self.catalog).nth(e.page * SIZE + i).cloned() else {
+            return;
+        };
+        if t.name == "未分类" {
+            return;
+        }
+        e.cursor = i;
+        e.form = Some(if rename {
+            let field = cx.new(input::ime_input);
+            field.update(cx, |f, cx| f.set_text(t.name.clone(), w, cx));
+            w.focus(&field.focus_handle(cx), cx);
+            Form::Name(Some(t), field)
+        } else {
+            Form::Toggle(t)
+        });
+        cx.notify();
+    }
     pub(crate) fn category_key(
         &mut self,
         key: &str,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Stage::Categories(e) = &mut self.settings.stage {
+            if matches!(key, "up" | "down" | "f2" | "f4") && e.form.is_none() && !self.busy {
+                let i = e.cursor;
+                match key {
+                    "up" => e.cursor = i.saturating_sub(1),
+                    "down" => {
+                        let count = e
+                            .items(&self.catalog)
+                            .skip(e.page * SIZE)
+                            .take(SIZE)
+                            .count();
+                        if i + 1 < count {
+                            e.cursor += 1;
+                        }
+                    }
+                    _ => self.category_row(i, key == "f2", w, cx),
+                }
+                cx.notify();
+                return true;
+            }
+        }
         let id = match (&self.settings.stage, key) {
             (Stage::Edit, "g") => {
                 if !self.busy {
@@ -131,10 +181,17 @@ impl Desktop {
             }
             "cat-switch" => {
                 e.income = !e.income;
+                e.cursor = 0;
                 e.page = 0
             }
-            "cat-prev" => e.page = e.page.saturating_sub(1),
-            "cat-next" if (e.page + 1) * SIZE < e.items(&self.catalog).count() => e.page += 1,
+            "cat-prev" if e.page > 0 => {
+                e.page -= 1;
+                e.cursor = 0;
+            }
+            "cat-next" if (e.page + 1) * SIZE < e.items(&self.catalog).count() => {
+                e.page += 1;
+                e.cursor = 0;
+            }
             "cat-add" => {
                 let field = cx.new(input::ime_input);
                 w.focus(&field.focus_handle(cx), cx);
@@ -210,19 +267,21 @@ impl Desktop {
             );
         }
         let pages = e.items(&self.catalog).count().div_ceil(SIZE).max(1);
-        let mut panel = panel.child(
-            row()
-                .child(action(
-                    "cat-switch",
-                    if e.income {
-                        "切换到支出 F6"
-                    } else {
-                        "切换到收入 F6"
-                    },
-                ))
-                .child(action("cat-add", "新增分类 F9"))
-                .child(action("cat-back", "返回设置 Esc")),
-        );
+        let mut panel = panel
+            .child("↑↓ 选本页分类 · F2 改名 · F4 停用或启用 · 未分类不可修改")
+            .child(
+                row()
+                    .child(action(
+                        "cat-switch",
+                        if e.income {
+                            "切换到支出 F6"
+                        } else {
+                            "切换到收入 F6"
+                        },
+                    ))
+                    .child(action("cat-add", "新增分类 F9"))
+                    .child(action("cat-back", "返回设置 Esc")),
+            );
         for (i, t) in e
             .items(&self.catalog)
             .skip(e.page * SIZE)
@@ -230,11 +289,11 @@ impl Desktop {
             .enumerate()
         {
             let mut line = row()
+                .child(if e.cursor == i { "选中" } else { "　　" })
                 .child(div().flex_1().truncate().child(t.name.clone()))
                 .child(if t.active { "启用中" } else { "已停用" });
             if t.name != "未分类" {
                 for rename in [true, false] {
-                    let t = t.clone();
                     let id = if rename {
                         ["rename0", "rename1", "rename2", "rename3", "rename4"][i]
                     } else {
@@ -252,19 +311,7 @@ impl Desktop {
                             },
                         )
                         .on_click(cx.listener(move |s, _, w, cx| {
-                            if s.busy {
-                                return;
-                            }
-                            if let Stage::Categories(e) = &mut s.settings.stage {
-                                e.form = Some(if rename {
-                                    let field = cx.new(input::ime_input);
-                                    field.update(cx, |f, cx| f.set_text(t.name.clone(), w, cx));
-                                    Form::Name(Some(t.clone()), field)
-                                } else {
-                                    Form::Toggle(t.clone())
-                                });
-                                cx.notify()
-                            }
+                            s.category_row(i, rename, w, cx);
                         })),
                     )
                 }

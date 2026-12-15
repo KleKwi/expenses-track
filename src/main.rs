@@ -1096,9 +1096,20 @@ mod native_ui {
             click(cx, "toggle0");
             click(cx, "cat-back");
             assert!(w.catalog().unwrap().recv().unwrap().unwrap().items[0].active);
+            for key in ["down", "f2", "f4"] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
+            assert!(cx.debug_bounds("cat-input").is_some());
+            for key in ["escape", "up"] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
             for active in [false, true] {
-                click(cx, "toggle0");
-                click(cx, "cat-save");
+                for key in ["f4", "ctrl-s"] {
+                    cx.simulate_keystrokes(key);
+                    cx.run_until_parked();
+                }
                 view.read_with(cx, |s, _| assert_eq!(s.catalog.items[0].active, active));
                 assert_eq!(
                     w.catalog().unwrap().recv().unwrap().unwrap().items[0].active,
