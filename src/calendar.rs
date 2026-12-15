@@ -25,6 +25,33 @@ fn grid((y, m): Month) -> (u32, u32) {
         + lengths[..m as usize - 1].iter().sum::<u32>();
     (start % 7, lengths[m as usize - 1])
 }
+pub(super) fn adjacent((y, m, d): Date, next: bool) -> Date {
+    let last = grid((y, m)).1;
+    match (next, m, d) {
+        (true, _, _) if d < last => (y, m, d + 1),
+        (true, 12, _) if y == 9999 => (y, m, d),
+        (true, 12, _) => (y + 1, 1, 1),
+        (true, _, _) => (y, m + 1, 1),
+        (false, _, _) if d > 1 => (y, m, d - 1),
+        (false, 1, _) if y == 1 => (y, m, d),
+        (false, 1, _) => (y - 1, 12, 31),
+        (false, _, _) => (y, m - 1, grid((y, m - 1)).1),
+    }
+}
+#[core::prelude::v1::test]
+fn adjacent_days_respect_calendar_limits() {
+    for (a, b) in [
+        ((2024, 2, 29), (2024, 3, 1)),
+        ((1900, 2, 28), (1900, 3, 1)),
+        ((2025, 12, 31), (2026, 1, 1)),
+        ((2024, 2, 28), (2024, 2, 29)),
+    ] {
+        assert_eq!(adjacent(a, true), b);
+        assert_eq!(adjacent(b, false), a);
+    }
+    assert_eq!(adjacent((1, 1, 1), false), (1, 1, 1));
+    assert_eq!(adjacent((9999, 12, 31), true), (9999, 12, 31));
+}
 pub(super) fn local_day() -> Option<Date> {
     rusqlite::Connection::open_in_memory().ok()?.query_row("SELECT strftime('%Y','now','localtime')+0,strftime('%m','now','localtime')+0,strftime('%d','now','localtime')+0",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).ok()
 }
