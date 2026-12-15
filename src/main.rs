@@ -554,7 +554,7 @@ impl Desktop {
     }
     fn show_month(&mut self, m: expenses_track::storage::Matches) {
         let (start, _) = m.range.as_ref().unwrap();
-        self.status = format!("{}　·　{} 笔", &start[..7], m.count);
+        self.status = format!("{} 年 {} 月　·　{} 笔", &start[..4], &start[5..7], m.count);
         self.overview = Some(m);
     }
     fn change_month(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -575,33 +575,7 @@ impl Desktop {
         self.request(None, cx)
     }
     fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut panel = div()
-            .id("dashboard")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                div().flex().gap_4().children(
-                    ["上月", "本月", "下月", "重试"]
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(i, _)| {
-                            *i != 3
-                                || self.overview.is_none() && !self.busy && self.worker.is_some()
-                        })
-                        .map(|(i, label)| {
-                            div()
-                                .id(("month", i))
-                                .debug_selector(move || format!("month-{i}"))
-                                .cursor_pointer()
-                                .p_2()
-                                .text_color(rgb(theme::BRAND))
-                                .child(label)
-                                .tip(self.hints(), ["Ctrl+PgUp", "Ctrl+T", "Ctrl+PgDn", ""][i])
-                                .on_click(cx.listener(move |s, _, _, cx| s.change_month(i, cx)))
-                        }),
-                ),
-            );
+        let mut panel = div().id("dashboard").flex_1().min_h_0().overflow_y_scroll();
         let Some(m) = &self.overview else {
             return panel;
         };
@@ -1401,7 +1375,7 @@ impl Render for Desktop {
                             Page::Import => self.import_page.message.as_str(),
                             Page::Settings => self.settings.message.as_str(),
                         };
-                        div()
+                        let status = div()
                             .id("page-status")
                             .role(gpui::Role::Status)
                             .aria_label(message.to_owned())
@@ -1412,7 +1386,60 @@ impl Render for Desktop {
                             .bg(rgb(theme::SURFACE))
                             .px_4()
                             .py_2()
-                            .child(message.to_owned())
+                            .child(message.to_owned());
+                        if self.page == Page::Overview && !self.preview() {
+                            div()
+                                .debug_selector(|| "month-bar".into())
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .pr_2()
+                                .rounded(px(theme::RADIUS))
+                                .bg(rgb(theme::SURFACE))
+                                .child(status)
+                                .child(
+                                    div().flex().gap_2().flex_wrap().children(
+                                        ["上月", "本月", "下月", "重试"]
+                                            .into_iter()
+                                            .enumerate()
+                                            .filter(|(i, _)| {
+                                                *i != 3
+                                                    || self.overview.is_none()
+                                                        && !self.busy
+                                                        && self.worker.is_some()
+                                            })
+                                            .map(|(i, label)| {
+                                                div()
+                                                    .id(("month", i))
+                                                    .debug_selector(move || format!("month-{i}"))
+                                                    .cursor_pointer()
+                                                    .when(self.draft.is_none(), |el| {
+                                                        el.role(gpui::Role::Button)
+                                                            .aria_label(label)
+                                                    })
+                                                    .rounded_md()
+                                                    .px_3()
+                                                    .py_1()
+                                                    .bg(rgb(theme::BG))
+                                                    .hover(|el| el.bg(rgb(theme::SELECTED)))
+                                                    .text_color(rgb(theme::BRAND))
+                                                    .child(label)
+                                                    .tip(
+                                                        self.hints(),
+                                                        ["Ctrl+PgUp", "Ctrl+T", "Ctrl+PgDn", ""][i],
+                                                    )
+                                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                                        s.change_month(i, cx)
+                                                    }))
+                                            }),
+                                    ),
+                                )
+                                .into_any_element()
+                        } else {
+                            status.into_any_element()
+                        }
                     })
                     .when(self.page == Page::Settings && !self.preview(), |p| {
                         p.child(
@@ -2997,6 +3024,15 @@ mod native_ui {
                     assert!(bounds.bottom() <= px(height) && bounds.right() <= px(theme::SIDEBAR));
                 } else {
                     assert!(cx.debug_bounds("sidebar-stats").is_none());
+                }
+                let bar = cx.debug_bounds("month-bar").unwrap();
+                for key in ["month-0", "month-1", "month-2"] {
+                    let button = cx.debug_bounds(key).unwrap();
+                    assert!(
+                        button.right() <= bar.right()
+                            && button.bottom() <= bar.bottom()
+                            && bar.bottom() <= cx.debug_bounds("metric-0").unwrap().top()
+                    );
                 }
                 for (metric, label) in [
                     ("metric-0", "total-0"),
