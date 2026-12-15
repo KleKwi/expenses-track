@@ -630,7 +630,13 @@ impl Desktop {
                     }))
                     .child(direction)
                     .child("金额（元）")
-                    .child(field_frame().child(draft.amount.clone()))
+                    .child(
+                        field_frame()
+                            .id("entry-field-0")
+                            .role(Role::Group)
+                            .aria_label("金额（元，必填）")
+                            .child(draft.amount.clone()),
+                    )
                     .child(match f.date {
                         Some((year, month, day)) => {
                             format!("交易日期：{year:04}-{month:02}-{day:02}（点击下方更改）")
@@ -649,29 +655,43 @@ impl Desktop {
                         |el| el.child("分类").child(field_frame().child(category)),
                     )
                     .child("备注（选填）")
-                    .child(field_frame().child(draft.note.clone()))
+                    .child(
+                        field_frame()
+                            .id("entry-field-1")
+                            .role(Role::Group)
+                            .aria_label("备注（选填）")
+                            .child(draft.note.clone()),
+                    )
                     .child(
                         div()
                             .flex()
                             .gap_2()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child("商户（选填）")
-                                    .child(field_frame().child(draft.merchant.clone())),
+                                div().flex_1().min_w_0().child("商户（选填）").child(
+                                    field_frame()
+                                        .id("entry-field-2")
+                                        .role(Role::Group)
+                                        .aria_label("商户（选填）")
+                                        .child(draft.merchant.clone()),
+                                ),
                             )
                             .child(
-                                div()
-                                    .w(px(185.))
-                                    .child("时间 HH:MM:SS（选填）")
-                                    .child(field_frame().child(draft.clock.clone())),
+                                div().w(px(185.)).child("时间 HH:MM:SS（选填）").child(
+                                    field_frame()
+                                        .id("entry-field-3")
+                                        .role(Role::Group)
+                                        .aria_label("交易时间（时分秒，选填）")
+                                        .child(draft.clock.clone()),
+                                ),
                             ),
                     )
                     .child(
                         div()
                             .text_color(rgb(0xb42318))
-                            .child(draft.error.unwrap_or("")),
+                            .id("entry-error")
+                            .when_some(draft.error, |el, message| {
+                                el.role(Role::Alert).aria_label(message).child(message)
+                            }),
                     ),
             )
             .footer(
