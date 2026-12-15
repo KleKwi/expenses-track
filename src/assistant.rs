@@ -1,11 +1,11 @@
-use crate::{Desktop, input, theme};
+use crate::{Desktop, theme};
 use expenses_track::{
     authorization::{Purpose, Session, Target},
     draft,
     storage::Entry,
 };
 use gpui::{prelude::*, *};
-use gpui_widgets::TextInput;
+use gpui_widgets::TextArea;
 use std::sync::Arc;
 
 use expenses_track::{
@@ -178,7 +178,7 @@ fn interpretation_only_selects_local_facts() {
 pub(super) struct Assistant {
     answer: Option<Answer>,
     pub message: String,
-    input: Entity<TextInput>,
+    input: Entity<TextArea>,
     pub active: Option<(Target, Arc<Session>)>,
     #[cfg(test)]
     pub mock_interpretation: Option<fn(&str) -> Result<String, &'static str>>,
@@ -188,7 +188,28 @@ pub(super) struct Assistant {
 impl Assistant {
     pub fn new(cx: &mut Context<Desktop>) -> Self {
         Self {
-            input: cx.new(input::ime_input),
+            input: {
+                let owner = cx.weak_entity();
+                cx.new(move |cx| {
+                    TextArea::new(cx)
+                        .height(px(88.))
+                        .text_size(15.)
+                        .padding(10., 8.)
+                        .on_change(|_, w, _| {
+                            w.on_next_frame(|w, _| w.invalidate_character_coordinates())
+                        })
+                        .on_submit(move |_, cx| {
+                            let owner = owner.clone();
+                            cx.defer(move |cx| {
+                                let _ = owner.update(cx, |s, cx| {
+                                    if s.keys.assistant_return.is_some() {
+                                        s.submit_message(cx)
+                                    }
+                                });
+                            });
+                        })
+                })
+            },
             message: "请先在设置中配置并授权 AI 服务，也可以直接手填。".into(),
             active: None,
             #[cfg(test)]
@@ -739,15 +760,8 @@ impl Desktop {
                     .role(gpui::Role::Group)
                     .aria_label("记一笔或查支出")
                     .tip(self.hints(), "Ctrl+F")
-                    .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
-                        if e.keystroke.key == "enter"
-                            && e.keystroke.modifiers == Modifiers::default()
-                            && !e.is_held
-                        {
-                            cx.stop_propagation();
-                            s.submit_message(cx);
-                        }
-                    }))
+                    .flex_shrink_0()
+                    .debug_selector(|| "assistant-query".into())
                     .child(a.input.clone()),
             )
             .child(

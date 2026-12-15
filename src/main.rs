@@ -2014,6 +2014,20 @@ mod native_ui {
         })
     }
     #[test]
+    fn assistant_multiline_input() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-2");
+            cx.simulate_input("午餐");
+            cx.simulate_keystrokes("shift-enter");
+            cx.simulate_input("32 元");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("assistant-query").unwrap().size.height >= px(80.));
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.assistant.retained_input(cx), "午餐\n32 元")
+            });
+        });
+    }
+    #[test]
     fn assistant_outside_click_only_dismisses() {
         with_window(|_, view, cx| {
             click(cx, "nav-2");
@@ -2190,6 +2204,7 @@ mod native_ui {
         let worker = Arc::new(Worker::start(dir.join("test.sqlite3")).unwrap());
         {
             let mut app = TestAppContext::single();
+            app.update(gpui_widgets::text_area::bind_keys);
             let (view, cx) = app.add_window_view(|_, cx| {
                 let mut s = Desktop {
                     worker: Some(worker.clone()),
@@ -2728,6 +2743,8 @@ mod native_ui {
                 assert!(s.assistant.message.contains("设置"));
                 s.assistant.simulate_cancel(cx);
             });
+            cx.simulate_keystrokes("ctrl-f");
+            cx.run_until_parked();
             cx.simulate_input("花了多少？");
             cx.simulate_keystrokes("enter");
             cx.run_until_parked();
@@ -4095,6 +4112,7 @@ fn main() {
     let worker = owner.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_widgets::text_input::bind_keys(cx);
+ gpui_widgets::text_area::bind_keys(cx);
         gpui_widgets::theme::set_theme(theme::widgets());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
