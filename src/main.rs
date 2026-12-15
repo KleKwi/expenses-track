@@ -1559,6 +1559,28 @@ mod native_ui {
         });
     }
     #[test]
+    fn export_keyboard_ranges_and_cancel() {
+        with_window(|_, _, cx| {
+            click(cx, "nav-3");
+            for (key, save) in [
+                ("ctrl-e", true),
+                ("f8", false),
+                ("ctrl-s", false),
+                ("f7", true),
+                ("f8", false),
+                ("f6", true),
+            ] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("export-back").is_some(), "{key}");
+                assert_eq!(cx.debug_bounds("export-save").is_some(), save, "{key}");
+            }
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("pick-import").is_some());
+        });
+    }
+    #[test]
     fn export_ranges_and_cancel() {
         with_window(|_, _, cx| {
             click(cx, "nav-3");

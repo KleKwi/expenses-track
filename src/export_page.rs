@@ -92,6 +92,38 @@ impl Export {
     }
 }
 impl Desktop {
+    pub(super) fn export_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.busy || self.uncertain || self.import_page.closing {
+            return;
+        }
+        let Some(e) = self.import_page.export.as_mut() else {
+            return;
+        };
+        if e.menu.is_some() {
+            if key == "escape" {
+                e.menu = None;
+                cx.notify();
+            }
+            return;
+        }
+        match key {
+            "escape" => {
+                self.import_page.export = None;
+                self.import_page.message.clear();
+            }
+            "f6" => e.mode = 0,
+            "f7" => e.mode = 1,
+            "f8" => e.mode = 2,
+            "s" => {
+                if let Ok(f) = e.filter(&self.applied) {
+                    self.choose_export(f, cx);
+                }
+                return;
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
     fn choose_export(&mut self, f: Filter, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -156,9 +188,9 @@ impl Desktop {
     pub(super) fn export_panel(&self, panel: Div, e: &Export, cx: &mut Context<Self>) -> Div {
         let mut modes = div().flex().gap_3();
         for (i, (id, label)) in [
-            ("export-filter", "账单已应用筛选"),
-            ("export-all", "全部流水"),
-            ("export-dates", "指定日期"),
+            ("export-filter", "账单已应用筛选 F6"),
+            ("export-all", "全部流水 F7"),
+            ("export-dates", "指定日期 F8"),
         ]
         .into_iter()
         .enumerate()
@@ -221,7 +253,7 @@ impl Desktop {
             Ok(f) => scope_summary(f),
         };
         panel.child(summary).child("导出所有匹配页，不含已删除流水。CSV 未加密，请妥善保存。回导时选择原文件，核对后合并，不替换整本。")
- .child(div().flex().gap_3().child(button("export-back","返回导入").on_click(cx.listener(|s,_,_,cx|{s.import_page.export=None;s.import_page.message.clear();cx.notify()}))).when_some(filter.ok(),|row,f|row.child(button("export-save","选择目录并导出").on_click(cx.listener(move|s,_,_,cx|s.choose_export(f.clone(),cx))))))
+ .child(div().flex().gap_3().child(button("export-back","返回导入 Esc").on_click(cx.listener(|s,_,_,cx|{s.import_page.export=None;s.import_page.message.clear();cx.notify()}))).when_some(filter.ok(),|row,f|row.child(button("export-save","选择目录并导出 Ctrl+S").on_click(cx.listener(move|s,_,_,cx|s.choose_export(f.clone(),cx))))))
     }
 }
 #[core::prelude::v1::test]

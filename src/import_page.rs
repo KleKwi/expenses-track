@@ -149,6 +149,23 @@ impl Desktop {
         })
         .detach();
     }
+    pub(super) fn open_export(&mut self, cx: &mut Context<Self>) {
+        let p = &self.import_page;
+        if self.busy
+            || self.uncertain
+            || p.loading.0.is_some()
+            || p.history.is_some()
+            || p.export.is_some()
+            || p.closing
+            || p.replacing
+            || p.confirm
+        {
+            return;
+        }
+        self.import_page.export = Some(Default::default());
+        self.import_page.message = "选择导出范围 · 未应用筛选时默认全部流水".into();
+        cx.notify();
+    }
     pub(super) fn open_history(&mut self, cx: &mut Context<Self>) {
         let p = &self.import_page;
         if self.busy
@@ -712,11 +729,8 @@ impl Desktop {
                 .flex()
                 .gap_3()
                 .child(
-                    button("export-open", "导出 CSV").on_click(cx.listener(|s, _, _, cx| {
-                        s.import_page.export = Some(Default::default());
-                        s.import_page.message = "选择导出范围 · 未应用筛选时默认全部流水".into();
-                        cx.notify()
-                    })),
+                    button("export-open", "导出 CSV Ctrl+E")
+                        .on_click(cx.listener(|s, _, _, cx| s.open_export(cx))),
                 )
                 .child(
                     button("history-open", "导入历史 Ctrl+H")
