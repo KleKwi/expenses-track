@@ -275,6 +275,7 @@ struct Desktop {
     ledger_scroll: (Filter, ScrollHandle),
     pages: usize,
     worker: Option<std::sync::Arc<Worker>>,
+    ledger_stats: SidebarStats,
     rows: Vec<Row>,
     busy: bool,
     uncertain: bool,
@@ -445,6 +446,7 @@ impl Desktop {
                             this.ledger_scroll = (this.applied.clone(), ScrollHandle::new());
                         }
                         this.selected_row = None;
+                        this.ledger_stats = SidebarStats::from(&result);
                         this.rows = std::mem::take(&mut result.rows);
                         if saving {
                             this.finish_saved_draft();
@@ -1105,6 +1107,31 @@ impl Desktop {
             .child(field("备注", row.note.clone()))
     }
 }
+#[derive(Default)]
+struct SidebarStats {
+    sources: Vec<(String, usize)>,
+    categories: Vec<(String, usize)>,
+}
+impl From<&expenses_track::storage::Matches> for SidebarStats {
+    fn from(m: &expenses_track::storage::Matches) -> Self {
+        let mut categories: Vec<_> = m
+            .category_counts
+            .iter()
+            .filter(|(_, n)| **n > 0)
+            .map(|(name, n)| (name.clone(), *n))
+            .collect();
+        categories.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        categories.truncate(4);
+        Self {
+            sources: m
+                .source_counts
+                .iter()
+                .map(|(name, n)| (name.to_string(), *n))
+                .collect(),
+            categories,
+        }
+    }
+}
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root_focus = self
@@ -1199,6 +1226,73 @@ impl Render for Desktop {
                         ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"][index],
                     ),
             );
+        }
+        if !compact && !self.busy && !self.uncertain && !self.preview() {
+            let month;
+            let stats = match self.page {
+                Page::Overview => {
+                    month = self.overview.as_ref().map(SidebarStats::from);
+                    month.as_ref()
+                }
+                Page::Ledger if !self.rows.is_empty() => Some(&self.ledger_stats),
+                _ => None,
+            };
+            if let Some(stats) = stats.filter(|s| !s.sources.is_empty()) {
+                let mut section = div()
+                    .debug_selector(|| "sidebar-stats".into())
+                    .mt_3()
+                    .border_t_1()
+                    .border_color(rgb(theme::LINE))
+                    .pt_3()
+                    .px_2();
+                let mut remaining = window.viewport_size().height - px(384.);
+                for (title, items) in [
+                    (
+                        if self.page == Page::Overview {
+                            "当月来源"
+                        } else {
+                            "账单来源"
+                        },
+                        &stats.sources,
+                    ),
+                    ("常用支出分类", &stats.categories),
+                ] {
+                    let height = px(32. + 26. * items.len() as f32);
+                    if items.is_empty() || height > remaining {
+                        break;
+                    }
+                    remaining -= height;
+                    section = section.child(
+                        div()
+                            .h(px(32.))
+                            .flex()
+                            .items_center()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .child(title),
+                    );
+                    for (name, count) in items {
+                        section = section.child(
+                            div()
+                                .h(px(26.))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().size(px(6.)).rounded_full().bg(rgb(theme::BRAND)))
+                                .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(format!("{count} 笔")),
+                                ),
+                        );
+                    }
+                }
+                if remaining < window.viewport_size().height - px(384.) {
+                    nav = nav.child(section);
+                }
+            }
         }
         let content = div()
             .relative()
@@ -1884,6 +1978,7 @@ mod native_ui {
                     worker: Some(worker.clone()),
                     month: 0,
                     overview: None,
+                    ledger_stats: Default::default(),
                     rows: vec![],
                     filters: Filters::new(cx),
                     applied: Filter::default(),
@@ -2896,6 +2991,12 @@ mod native_ui {
                 let height = if width == 1024. { 550. } else { 900. };
                 cx.simulate_resize(gpui::size(px(width), px(height)));
                 cx.run_until_parked();
+                if width >= 960. {
+                    let bounds = cx.debug_bounds("sidebar-stats").unwrap();
+                    assert!(bounds.bottom() <= px(height) && bounds.right() <= px(theme::SIDEBAR));
+                } else {
+                    assert!(cx.debug_bounds("sidebar-stats").is_none());
+                }
                 for (metric, label) in [
                     ("metric-0", "total-0"),
                     ("metric-1", "total-1"),
@@ -3782,7 +3883,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-keys:Default::default(),                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+keys:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {
