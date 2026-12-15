@@ -162,7 +162,6 @@ impl Desktop {
     ) -> Div {
         if let Some(details) = &self.import_page.details {
             return panel
-                .child(self.import_page.message.clone())
                 .child(
                     div()
                         .flex()
