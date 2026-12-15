@@ -229,7 +229,8 @@ trait KeyTip: ParentElement + Styled + Sized {
         if !show || key.is_empty() {
             return self;
         }
-        self.relative().child(
+        // Preserve absolute anchors such as the floating assistant.
+        self.child(
             div()
                 .absolute()
                 .right(px(0.))
@@ -1932,6 +1933,10 @@ mod native_ui {
             use std::time::Duration;
             cx.run_until_parked();
             let before = cx.debug_bounds("nav-3").unwrap();
+            let stable = |cx: &mut VisualTestContext| {
+                ["nav-2", "toolbar-search"].map(|id| cx.debug_bounds(id).unwrap())
+            };
+            let layout = stable(cx);
             for ms in [150, 400] {
                 cx.simulate_modifiers_change(Modifiers {
                     control: true,
@@ -1949,6 +1954,7 @@ mod native_ui {
                 });
                 assert_eq!(cx.debug_bounds("tip-Ctrl+4").is_some(), ms == 400);
                 assert_eq!(cx.debug_bounds("nav-3").unwrap(), before);
+                assert_eq!(stable(cx), layout);
                 cx.simulate_modifiers_change(Default::default());
                 cx.background_executor
                     .advance_clock(Duration::from_millis(400));
