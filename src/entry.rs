@@ -197,6 +197,11 @@ impl Desktop {
                         cx.stop_propagation();
                         return;
                     }
+                    if key == "tab" && !mods.control && !mods.alt && !mods.platform {
+                        w.focus(&s.assistant_focus(cx), cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if !((mods.control && matches!(key, "f" | "1" | "2" | "4" | "5"))
                         || (!mods.control && matches!(key, "f2" | "f3" | "f4" | "f5")))
                     {
@@ -280,7 +285,8 @@ impl Desktop {
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
-                if s.page == crate::Page::Settings
+                if s.keys.assistant_return.is_none()
+                    && s.page == crate::Page::Settings
                     && s.draft.is_none()
                     && !s.probe
                     && !s.preview()

@@ -1434,6 +1434,7 @@ impl Render for Desktop {
                         .w(px(if compact { 108. } else { theme::SIDEBAR - 48. }))
                         .h(px(46.))
                         .id("assistant-launch")
+                        .on_mouse_down(gpui::MouseButton::Left, |_, w, _| w.prevent_default())
                         .debug_selector(|| "nav-2".into())
                         .role(gpui::Role::Button)
                         .aria_label("AI 助手")
@@ -1558,6 +1559,46 @@ mod native_ui {
         cx.run_until_parked();
     }
 
+    #[test]
+    fn assistant_restores_search_input() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-1");
+            cx.simulate_keystrokes("ctrl-f");
+            cx.run_until_parked();
+            cx.simulate_input("晚");
+            for mouse in [false, true] {
+                if mouse {
+                    click(cx, "nav-2")
+                } else {
+                    cx.simulate_keystrokes("ctrl-3");
+                    cx.run_until_parked();
+                }
+                cx.simulate_keystrokes("tab shift-tab ctrl-n");
+                cx.run_until_parked();
+                cx.simulate_input("问");
+                view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+                if mouse {
+                    click(cx, "assistant-close")
+                } else {
+                    cx.simulate_keystrokes("escape");
+                    cx.run_until_parked();
+                }
+                cx.simulate_input("饭");
+                cx.run_until_parked();
+                view.read_with(cx, |s, cx| {
+                    assert_eq!(
+                        s.filters.keyword.read(cx).text(),
+                        if mouse { "晚饭饭" } else { "晚饭" }
+                    )
+                });
+            }
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.assistant.retained_input(cx), "问问");
+                assert_eq!(s.filters.keyword.read(cx).text(), "晚饭饭");
+                assert!(s.applied == Filter::default());
+            });
+        })
+    }
     #[test]
     fn assistant_overlay_keeps_page() {
         with_window(|_, view, cx| {
