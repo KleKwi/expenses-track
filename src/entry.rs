@@ -875,6 +875,7 @@ impl Desktop {
         .mask_closable(false)
         .keyboard_closable(false)
         .closable(false);
+        use crate::KeyTip;
         let button = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
@@ -891,7 +892,7 @@ impl Desktop {
                 } else {
                     theme::INK
                 }))
-                .child(label)
+                .caption(self.keys.visible && !self.busy, label)
         };
         if let Some(summary) = draft.review.clone() {
             return modal
@@ -929,7 +930,7 @@ impl Desktop {
                             self.status.clone()
                         } else {
                             if draft.deleting {
-                                "确认删除这笔记录？删除后将不再显示在账单中。Esc 取消，Ctrl+Shift+D 确认删除。"
+                                "确认删除这笔记录？删除后将不再显示在账单中。"
                             } else {
                                 "请确认金额、日期和分类"
                             }
@@ -947,9 +948,9 @@ impl Desktop {
                                     "等待核对"
                                 } else {
                                     if draft.deleting {
-                                        "取消"
+                                        "取消 Esc"
                                     } else {
-                                        "继续编辑"
+                                        "继续编辑 Esc"
                                     }
                                 },
                                 false,
@@ -974,7 +975,7 @@ impl Desktop {
                                         "重试同一笔"
                                     } else {
                                         if draft.deleting {
-                                            "确认删除"
+                                            "确认删除 Ctrl+Shift+D"
                                         } else {
                                             "确认保存 Ctrl+S"
                                         }
@@ -1000,6 +1001,7 @@ impl Desktop {
                 let selected = f.income == income && f.special == event;
                 direction = direction.child(
                     button(id, label, selected)
+                        .tip(self.keys.visible && selected, "F6 切换类型")
                         .aria_label(if selected {
                             format!("{label}，已选中")
                         } else {
@@ -1092,7 +1094,7 @@ impl Desktop {
                     .child(if draft.directions().is_empty() {
                         "金额（元）"
                     } else {
-                        "金额（元） · F6 切换交易类型"
+                        "金额（元）"
                     })
                     .child(
                         field_frame()
@@ -1101,12 +1103,16 @@ impl Desktop {
                             .aria_label("金额（元，必填）")
                             .child(draft.amount.clone()),
                     )
-                    .child(match f.date {
-                        Some((year, month, day)) => {
-                            format!("交易日期：{year:04}-{month:02}-{day:02}（Ctrl+↑↓ 前后一天）")
-                        }
-                        None => "交易日期：Ctrl+T 今天，Ctrl+↑↓ 前后一天".to_owned(),
-                    })
+                    .child(
+                        div()
+                            .child(match f.date {
+                                Some((year, month, day)) => {
+                                    format!("交易日期：{year:04}-{month:02}-{day:02}")
+                                }
+                                None => "交易日期".to_owned(),
+                            })
+                            .tip(self.keys.visible, "Ctrl+T 今天 · Ctrl+↑↓ 前后一天"),
+                    )
                     .child(field_frame().child(date))
                     .when(matches!(f.special, Some(Special::Refund(Some(_)))), |el| {
                         el.child(format!(
@@ -1117,8 +1123,12 @@ impl Desktop {
                     .when(
                         matches!(f.special, None | Some(Special::Refund(None))),
                         |el| {
-                            el.child("分类（F7 上一项，F8 下一项）")
-                                .child(field_frame().child(category))
+                            el.child(
+                                div()
+                                    .child("分类")
+                                    .tip(self.keys.visible, "F7 上一项 · F8 下一项"),
+                            )
+                            .child(field_frame().child(category))
                         },
                     )
                     .child("备注（选填）")
@@ -1173,7 +1183,7 @@ impl Desktop {
                     .flex()
                     .gap_2()
                     .child(
-                        button("discard", "放弃草稿", false)
+                        button("discard", "放弃草稿 Esc", false)
                             .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
                     )
                     .child(

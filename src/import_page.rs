@@ -1,4 +1,4 @@
-use super::{Desktop, theme, yuan as money};
+use super::{Desktop, KeyTip, theme, yuan as money};
 use expenses_track::{
     import::{self, Outcome},
     storage::{FilePreview, Preview, Status},
@@ -113,7 +113,7 @@ impl Desktop {
             .py_2()
             .bg(rgb(theme::SELECTED))
             .text_color(rgb(theme::BRAND))
-            .child(label)
+            .caption(self.hints(), label)
     }
     fn fetch_history<T: Send + 'static>(
         &mut self,
@@ -299,7 +299,10 @@ impl Desktop {
                             .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
                     ),
                 )
-                .child("F7 上一行 · F8 下一行 · Ctrl+PgUp 首行 · Ctrl+PgDn 末行")
+                .child(div().child("批次流水").tip(
+                    self.hints(),
+                    "F7 上一行 · F8 下一行 · Ctrl+PgUp 首行 · Ctrl+PgDn 末行",
+                ))
                 .child(
                     uniform_list(
                         "batch-lines",
@@ -381,21 +384,26 @@ impl Desktop {
                     )
                     .when(n > 0, |d| {
                         d.child(
-                            self.statement_button("history-prev", "上一页").on_click(
-                                cx.listener(move |s, _, _, cx| s.history_page(n - 1, cx)),
-                            ),
+                            self.statement_button("history-prev", "上一页 Ctrl+PgUp")
+                                .on_click(
+                                    cx.listener(move |s, _, _, cx| s.history_page(n - 1, cx)),
+                                ),
                         )
                     })
                     .child(format!("第 {} 页", n + 1))
                     .when(rows.first().is_some_and(|h| h.has_next_page), |d| {
                         d.child(
-                            self.statement_button("history-next", "下一页").on_click(
-                                cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)),
-                            ),
+                            self.statement_button("history-next", "下一页 Ctrl+PgDn")
+                                .on_click(
+                                    cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)),
+                                ),
                         )
                     }),
             )
-            .child("F7 上一批 · F8 下一批 · F2 查看明细 · Ctrl+PgUp/PgDn 翻页")
+            .child(div().child("历史批次").tip(
+                self.hints(),
+                "F7 上一批 · F8 下一批 · F2 查看明细 · Ctrl+PgUp/PgDn 翻页",
+            ))
             .when(rows.is_empty(), |d| d.child("本页暂无导入记录"))
             .child(
                 div()
@@ -839,7 +847,11 @@ impl Desktop {
                 );
         }
         panel
-            .child("F7 上一行 · F8 下一行 · F9 保留 · F10 跳过")
+            .child(
+                div()
+                    .child("核对流水")
+                    .tip(self.hints(), "F7 上一行 · F8 下一行 · F9 保留 · F10 跳过"),
+            )
             .when(t.pending > 0, |d| {
                 d.child(
                     div().flex().child(
@@ -983,6 +995,11 @@ impl Desktop {
                                                             (true, false) => "保留",
                                                             _ => "跳过",
                                                         },
+                                                    )
+                                                    .tip(
+                                                        s.hints()
+                                                            && s.import_page.cursor == Some(i),
+                                                        if keep { "F9" } else { "F10" },
                                                     )
                                                     .on_click(cx.listener(move |s, _, _, cx| {
                                                         if !s.busy {

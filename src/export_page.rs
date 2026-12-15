@@ -279,11 +279,27 @@ impl Desktop {
                     }
                     cx.notify()
                 }));
-                dates = dates
-                    .child(if i == 0 { "从" } else { "至" })
-                    .child(div().w(px(170.)).child(picker));
+                use crate::KeyTip;
+                dates = dates.child(if i == 0 { "从" } else { "至" }).child(
+                    div()
+                        .w(px(170.))
+                        .child(picker)
+                        .tip(self.hints(), if i == 0 { "F9" } else { "F10" }),
+                );
             }
-            panel = panel.child(dates).child(format!("调整{} · F9 开始 / F10 结束 · Ctrl+T 今天 · Ctrl+↑↓ 前后一天 · Ctrl+Backspace 清空",if e.boundary==0{"开始日期"}else{"结束日期"}))
+            use crate::KeyTip;
+            panel = panel.child(dates).child(
+                div()
+                    .child(if e.boundary == 0 {
+                        "调整开始日期"
+                    } else {
+                        "调整结束日期"
+                    })
+                    .tip(
+                        self.hints(),
+                        "Ctrl+T 今天 · Ctrl+↑↓ 前后一天 · Ctrl+Backspace 清空",
+                    ),
+            )
         }
         let filter = e.filter(&self.applied);
         let summary = match &filter {

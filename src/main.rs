@@ -142,7 +142,79 @@ impl Filters {
         }
     }
 }
+#[derive(Default)]
+struct KeyHints {
+    root: Option<FocusHandle>,
+    visible: bool,
+    timer: Option<Task<()>>,
+    activation: Option<Subscription>,
+}
+impl Desktop {
+    fn hints(&self) -> bool {
+        self.keys.visible && self.draft.is_none() && !self.busy && !self.preview()
+    }
+    fn hold_ctrl(&mut self, down: bool, cx: &mut Context<Self>) {
+        if !down {
+            self.keys.timer = None;
+            if std::mem::take(&mut self.keys.visible) {
+                cx.notify()
+            }
+            return;
+        }
+        if self.keys.timer.is_some() || self.keys.visible {
+            return;
+        }
+        let delay = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(350));
+        self.keys.timer = Some(cx.spawn(async move |this, cx| {
+            delay.await;
+            let _ = this.update(cx, |s, cx| {
+                s.keys.visible = true;
+                cx.notify()
+            });
+        }));
+    }
+}
+trait KeyTip: ParentElement + Styled + Sized {
+    fn tip(self, show: bool, key: &'static str) -> Self {
+        if !show || key.is_empty() {
+            return self;
+        }
+        self.relative().child(
+            div()
+                .absolute()
+                .right(px(0.))
+                .top(px(-10.))
+                .whitespace_nowrap()
+                .rounded_md()
+                .px_1()
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .bg(rgb(0xffda85))
+                .text_color(rgb(0x191f2b))
+                .debug_selector(move || format!("tip-{key}"))
+                .child(key),
+        )
+    }
+    fn caption(self, show: bool, text: &'static str) -> Self {
+        if let Some((label, key)) = text.rsplit_once(' ')
+            && (key.starts_with("Ctrl+")
+                || key == "Esc"
+                || key
+                    .strip_prefix('F')
+                    .is_some_and(|n| n.parse::<u8>().is_ok()))
+        {
+            self.child(label.trim_end_matches([' ', '·']))
+                .tip(show, key)
+        } else {
+            self.child(text)
+        }
+    }
+}
+impl<T: ParentElement + Styled> KeyTip for T {}
 struct Desktop {
+    keys: KeyHints,
     catalog: Catalog,
     settings: settings::Settings,
     assistant: assistant::Assistant,
@@ -438,6 +510,7 @@ impl Desktop {
                                 .p_2()
                                 .text_color(rgb(theme::BRAND))
                                 .child(label)
+                                .tip(self.hints(), ["Ctrl+PgUp", "Ctrl+T", "Ctrl+PgDn", ""][i])
                                 .on_click(cx.listener(move |s, _, _, cx| s.change_month(i, cx)))
                         }),
                 ),
@@ -470,7 +543,7 @@ impl Desktop {
                         .p_4()
                         .bg(rgb(theme::SURFACE))
                         .hover(|s| s.bg(rgb(theme::SELECTED)))
-                        .child(label)
+                        .caption(self.hints(), label)
                         .child(
                             div()
                                 .debug_selector(move || format!("total-{kind}"))
@@ -798,7 +871,8 @@ impl Desktop {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child("商户/备注 Ctrl+F")
+            .child("商户/备注")
+            .tip(self.hints(), "Ctrl+F")
             .child(
                 div()
                     .w(px(200.))
@@ -832,7 +906,7 @@ impl Desktop {
                     .rounded_md()
                     .bg(rgb(theme::SURFACE))
                     .text_color(rgb(if disabled { theme::MUTED } else { theme::BRAND }))
-                    .child(label)
+                    .caption(self.hints() && !disabled, label)
                     .when(!disabled, |b| {
                         b.cursor_pointer().on_click(cx.listener(move |s, _, _, cx| {
                             if s.busy {
@@ -916,6 +990,21 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root_focus = self
+            .keys
+            .root
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        if window.focused(cx).is_none() {
+            window.focus(&root_focus, cx);
+        }
+        if self.keys.activation.is_none() {
+            self.keys.activation = Some(cx.observe_window_activation(window, |s, w, cx| {
+                if !w.is_window_active() {
+                    s.hold_ctrl(false, cx)
+                }
+            }));
+        }
         let compact = window.viewport_size().width < px(960.);
         let mut nav = div()
             .flex()
@@ -985,19 +1074,17 @@ impl Render for Desktop {
                             .whitespace_nowrap()
                             .child(page.title()),
                     )
-                    .when(!self.preview(), |el| {
-                        el.when(!compact, |el| el.justify_between()).child(
-                            div()
-                                .debug_selector(move || format!("nav-key-{index}"))
-                                .text_sm()
-                                .whitespace_nowrap()
-                                .child(format!("Ctrl+{}", index + 1)),
-                        )
-                    }),
+                    .tip(
+                        self.hints(),
+                        ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"][index],
+                    ),
             );
         }
         let content = div()
-            .relative().flex_1().min_h_0().w_full()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .flex()
             .bg(rgb(theme::BG))
             .text_color(rgb(theme::INK))
@@ -1007,77 +1094,111 @@ impl Render for Desktop {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0().px(if compact {px(12.)}else{px(28.)}).pb_3()
+                    .min_w_0()
+                    .px(if compact { px(12.) } else { px(28.) })
+                    .pb_3()
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(div().flex().items_center().gap_3().h(px(if compact {54.} else {70.})).flex_shrink_0().border_b_1().border_color(rgb(theme::LINE))
-                        .child(div().text_lg().child(self.page.title())).child(div().flex_1())
-                        .when(!self.preview(), |bar| bar.child(div().id("toolbar-search").debug_selector(|| "toolbar-search".into())
-                            .when(self.draft.is_none(), |el| el.role(gpui::Role::Button).aria_label("搜索账单"))
-                            .flex().items_center().justify_between().w(px(if compact {106.} else {222.})).h(px(36.)).px_3().rounded_md().cursor_pointer()
-                            .border_1().border_color(rgb(theme::LINE)).bg(rgb(theme::SURFACE)).text_color(rgb(theme::MUTED))
-                            .hover(|s| s.border_color(rgb(theme::BRAND))).child("搜索账单")
-                            .when(self.page == Page::Ledger && !compact, |el| el.child("Ctrl+F"))
-                            .on_click(cx.listener(|this,_,w,cx| {
-                                if this.busy || this.draft.is_some(){return;}
-                                if this.page!=Page::Ledger {this.navigate(Page::Ledger,cx);}
-                                w.focus(&this.filters.keyword.focus_handle(cx),cx);
-                            }))))
-            .child(
-                div()
-                    .id("new-entry")
-                    .debug_selector(|| "new-entry".into())
-                    .cursor_pointer()
-                    .rounded(px(theme::RADIUS))
-                    .bg(rgb(theme::PRIMARY))
-                    .text_color(rgb(theme::ON_PRIMARY))
-                    .h(px(36.)).px_4().flex().items_center().whitespace_nowrap()
-                    .when(self.draft.is_none(), |button| {
-                        button
-                            .role(gpui::Role::Button)
-                            .aria_label("记一笔")
-                            .aria_keyshortcuts("Control+N")
-                    })
-                    .child(if compact {
-                        "＋ 记一笔"
-                    } else {
-                        "＋ 记一笔  Ctrl+N"
-                    })
-                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
-            ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .h(px(if compact { 54. } else { 70. }))
+                            .flex_shrink_0()
+                            .border_b_1()
+                            .border_color(rgb(theme::LINE))
+                            .child(div().text_lg().child(self.page.title()))
+                            .child(div().flex_1())
+                            .when(!self.preview(), |bar| {
+                                bar.child(
+                                    div()
+                                        .id("toolbar-search")
+                                        .debug_selector(|| "toolbar-search".into())
+                                        .when(self.draft.is_none(), |el| {
+                                            el.role(gpui::Role::Button).aria_label("搜索账单")
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .w(px(if compact { 106. } else { 222. }))
+                                        .h(px(36.))
+                                        .px_3()
+                                        .rounded_md()
+                                        .cursor_pointer()
+                                        .border_1()
+                                        .border_color(rgb(theme::LINE))
+                                        .bg(rgb(theme::SURFACE))
+                                        .text_color(rgb(theme::MUTED))
+                                        .hover(|s| s.border_color(rgb(theme::BRAND)))
+                                        .child("搜索账单")
+                                        .tip(self.hints() && self.page == Page::Ledger, "Ctrl+F")
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            if this.busy || this.draft.is_some() {
+                                                return;
+                                            }
+                                            if this.page != Page::Ledger {
+                                                this.navigate(Page::Ledger, cx);
+                                            }
+                                            w.focus(&this.filters.keyword.focus_handle(cx), cx);
+                                        })),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("new-entry")
+                                    .debug_selector(|| "new-entry".into())
+                                    .cursor_pointer()
+                                    .rounded(px(theme::RADIUS))
+                                    .bg(rgb(theme::PRIMARY))
+                                    .text_color(rgb(theme::ON_PRIMARY))
+                                    .h(px(36.))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .whitespace_nowrap()
+                                    .when(self.draft.is_none(), |button| {
+                                        button
+                                            .role(gpui::Role::Button)
+                                            .aria_label("记一笔")
+                                            .aria_keyshortcuts("Control+N")
+                                    })
+                                    .child("＋ 记一笔")
+                                    .tip(self.hints(), "Ctrl+N")
+                                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
+                            ),
+                    )
                     .when(self.page == Page::Ledger && !self.preview(), |p| {
                         p.child(self.filter_bar(cx))
                     })
-                    .child(
-                        {
-                            let message = match self.page {
-                                    Page::Overview if self.preview() => "验证模式 · 不写入账本",
-                                    Page::Overview => self.status.as_str(),
-                                    Page::Ledger if self.probe => {
-                                        "性能验证 · 10,000 笔合成流水，不写入账本"
-                                    }
-                                    Page::Ledger => self.status.as_str(),
-                                    Page::Assistant => self.assistant.message.as_str(),
-                                    Page::Import if self.import_page.message.is_empty() => {
-                                        "支付宝 CSV · 微信 XLSX · 账本 CSV / XLSX · 文件仅在本机处理"
-                                    }
-                                    Page::Import => self.import_page.message.as_str(),
-                                    Page::Settings => self.settings.message.as_str(),
-                                };
-                            div()
-                                .id("page-status")
-                                .role(gpui::Role::Status)
-                                .aria_label(message.to_owned())
-                                .a11y_synthetic_children(|tree| {
-                                    tree.parent_node().set_live(gpui::accesskit::Live::Polite);
-                                })
-                                .rounded(px(theme::RADIUS))
-                                .bg(rgb(theme::SURFACE))
-                                .p_6()
-                                .child(message.to_owned())
-                        },
-                    )
+                    .child({
+                        let message = match self.page {
+                            Page::Overview if self.preview() => "验证模式 · 不写入账本",
+                            Page::Overview => self.status.as_str(),
+                            Page::Ledger if self.probe => {
+                                "性能验证 · 10,000 笔合成流水，不写入账本"
+                            }
+                            Page::Ledger => self.status.as_str(),
+                            Page::Assistant => self.assistant.message.as_str(),
+                            Page::Import if self.import_page.message.is_empty() => {
+                                "支付宝 CSV · 微信 XLSX · 账本 CSV / XLSX · 文件仅在本机处理"
+                            }
+                            Page::Import => self.import_page.message.as_str(),
+                            Page::Settings => self.settings.message.as_str(),
+                        };
+                        div()
+                            .id("page-status")
+                            .role(gpui::Role::Status)
+                            .aria_label(message.to_owned())
+                            .a11y_synthetic_children(|tree| {
+                                tree.parent_node().set_live(gpui::accesskit::Live::Polite);
+                            })
+                            .rounded(px(theme::RADIUS))
+                            .bg(rgb(theme::SURFACE))
+                            .p_6()
+                            .child(message.to_owned())
+                    })
                     .when(self.page == Page::Settings && !self.preview(), |p| {
                         p.child(self.settings_panel(cx))
                     })
@@ -1094,68 +1215,141 @@ impl Render for Desktop {
                     })
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
-                                |panel| {
-                                    let wide=window.viewport_size().width>=px(1180.);
-                                    let list=div()
-                                    .id(("real-entries", self.applied.page))
-                                            .track_scroll(&self.ledger_scroll.1)
-                                    .flex_1()
-                                    .min_h_0().min_w_0().h_full().rounded(px(theme::RADIUS))
-                                    .overflow_y_scroll()
-                                    .children(self.rows.iter().enumerate().map(|(index, e)| {
-                                        let edit = e.clone();
-                                        let delete = e.clone();let parent=e.clone();let selected=self.selected_row==Some(index) || (wide && self.selected_row.is_none() && index==0);
-                                        div().id(("ledger-line",index)).debug_selector(move||format!("ledger-line-{index}"))
-                                            .cursor_pointer().hover(|s|s.bg(rgb(theme::SELECTED)))
-                                            .on_click(cx.listener(move |this,_,_,cx|{if !this.busy && this.draft.is_none(){this.selected_row=Some(index);cx.notify();}}))
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .p_3()
-                                            .bg(rgb(if selected {theme::SELECTED}else{theme::SURFACE}))
-                                            .border_b_1()
-                                            .border_color(rgb(theme::LINE))
-                                            .child(div().flex().flex_col().flex_shrink_0().child(e.day.clone())
-                                                .children(e.occurred_time.clone().map(|time|div().text_sm().text_color(rgb(theme::MUTED)).child(time))))
-                                            .child(div().max_w(px(88.)).truncate().child(e.category.clone()))
-                                            .child(div().flex_1().min_w_0().truncate().child(transaction_summary(e.merchant.as_deref(), &e.note)))
-                                            .child(format!(
-                                                "{} ¥{}.{:02}",
-e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
-                                                e.fen / 100,
-                                                e.fen % 100
-                                            ))
-.when(!e.income && e.special.is_none(),|el|el.child(div().id(("refund-row",index)).cursor_pointer().text_color(rgb(theme::BRAND)).child("记退款").on_click(cx.listener(move |this,_,w,cx|this.open_refund(&parent,w,cx)))))
-.child(div().id(("edit", index))
-                                                    .debug_selector(move || format!("edit-{index}"))
+                        |panel| {
+                            let wide = window.viewport_size().width >= px(1180.);
+                            let list = div()
+                                .id(("real-entries", self.applied.page))
+                                .track_scroll(&self.ledger_scroll.1)
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                .h_full()
+                                .rounded(px(theme::RADIUS))
+                                .overflow_y_scroll()
+                                .children(self.rows.iter().enumerate().map(|(index, e)| {
+                                    let edit = e.clone();
+                                    let delete = e.clone();
+                                    let parent = e.clone();
+                                    let selected = self.selected_row == Some(index)
+                                        || (wide && self.selected_row.is_none() && index == 0);
+                                    div()
+                                        .id(("ledger-line", index))
+                                        .debug_selector(move || format!("ledger-line-{index}"))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(theme::SELECTED)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if !this.busy && this.draft.is_none() {
+                                                this.selected_row = Some(index);
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .p_3()
+                                        .bg(rgb(if selected {
+                                            theme::SELECTED
+                                        } else {
+                                            theme::SURFACE
+                                        }))
+                                        .border_b_1()
+                                        .border_color(rgb(theme::LINE))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .flex_shrink_0()
+                                                .child(e.day.clone())
+                                                .children(e.occurred_time.clone().map(|time| {
+                                                    div()
+                                                        .text_sm()
+                                                        .text_color(rgb(theme::MUTED))
+                                                        .child(time)
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .max_w(px(88.))
+                                                .truncate()
+                                                .child(e.category.clone()),
+                                        )
+                                        .child(div().flex_1().min_w_0().truncate().child(
+                                            transaction_summary(e.merchant.as_deref(), &e.note),
+                                        ))
+                                        .child(format!(
+                                            "{} ¥{}.{:02}",
+                                            e.special
+                                                .as_ref()
+                                                .map_or(if e.income { "+" } else { "−" }, |s| s
+                                                    .label()),
+                                            e.fen / 100,
+                                            e.fen % 100
+                                        ))
+                                        .when(!e.income && e.special.is_none(), |el| {
+                                            el.child(
+                                                div()
+                                                    .id(("refund-row", index))
                                                     .cursor_pointer()
                                                     .text_color(rgb(theme::BRAND))
-                                                    .child(if selected {"▶ 编辑"}else{"编辑"})
+                                                    .child("记退款")
+                                                    .tip(
+                                                        self.hints()
+                                                            && self.selected_row == Some(index),
+                                                        "Ctrl+F9",
+                                                    )
                                                     .on_click(cx.listener(
                                                         move |this, _, w, cx| {
-                                                            this.open_row(&edit, false, w, cx)
+                                                            this.open_refund(&parent, w, cx)
                                                         },
                                                     )),
                                             )
-                                            .child(
-                                                div()
-                                                    .id(("delete", index))
-                                                    .debug_selector(move || {
-                                                        format!("delete-{index}")
-                                                    })
-                                                    .cursor_pointer()
-                                                    .text_color(rgb(theme::MUTED))
-                                                    .child("删除")
-                                                    .on_click(cx.listener(
-                                                        move |this, _, w, cx| {
-                                                            this.open_row(&delete, true, w, cx)
-                                                        },
-                                                    )),
-                                            )
-                                    }));
-                                    panel.child("F8 下一笔 · F2 编辑 · Ctrl+D 删除 · F9 下一笔支出 · Ctrl+F9 记退款").child(
-                                        div().flex().gap_4().flex_1().min_h_0().child(list)
-                                        .when(wide,|layout|layout.child(self.transaction_detail())))
+                                        })
+                                        .child(
+                                            div()
+                                                .id(("edit", index))
+                                                .debug_selector(move || format!("edit-{index}"))
+                                                .cursor_pointer()
+                                                .text_color(rgb(theme::BRAND))
+                                                .child(if selected {
+                                                    "▶ 编辑"
+                                                } else {
+                                                    "编辑"
+                                                })
+                                                .tip(
+                                                    self.hints()
+                                                        && self.selected_row == Some(index),
+                                                    "F2",
+                                                )
+                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                                    this.open_row(&edit, false, w, cx)
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("delete", index))
+                                                .debug_selector(move || format!("delete-{index}"))
+                                                .cursor_pointer()
+                                                .text_color(rgb(theme::MUTED))
+                                                .child("删除")
+                                                .tip(
+                                                    self.hints()
+                                                        && self.selected_row == Some(index),
+                                                    "Ctrl+D",
+                                                )
+                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                                    this.open_row(&delete, true, w, cx)
+                                                })),
+                                        )
+                                }));
+                            panel.tip(self.hints(), "F8 下一笔 · F9 下一笔支出").child(
+                                div()
+                                    .flex()
+                                    .gap_4()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(list)
+                                    .when(wide, |layout| layout.child(self.transaction_detail())),
+                            )
                         },
                     )
                     .when(self.probe && self.page == Page::Ledger, |panel| {
@@ -1190,6 +1384,10 @@ e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
             .flex()
             .flex_col()
             .font_family(theme::FONT)
+            .track_focus(&root_focus)
+            .on_modifiers_changed(cx.listener(|s, e: &ModifiersChangedEvent, _, cx| {
+                s.hold_ctrl(e.modifiers.control, cx)
+            }))
             .when(!window.is_fullscreen(), |root| {
                 root.child(title_bar(window.is_maximized()))
             })
@@ -1213,6 +1411,37 @@ mod native_ui {
         cx.run_until_parked();
     }
 
+    #[test]
+    fn ctrl_hold_hints() {
+        with_window(|_, view, cx| {
+            use std::time::Duration;
+            cx.run_until_parked();
+            let before = cx.debug_bounds("nav-3").unwrap();
+            for ms in [150, 400] {
+                cx.simulate_modifiers_change(Modifiers {
+                    control: true,
+                    ..Default::default()
+                });
+                cx.run_until_parked();
+                cx.background_executor
+                    .advance_clock(Duration::from_millis(ms));
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| {
+                    assert_eq!(
+                        (s.keys.timer.is_some(), s.keys.visible, s.hints()),
+                        (true, ms == 400, ms == 400)
+                    )
+                });
+                assert_eq!(cx.debug_bounds("tip-Ctrl+4").is_some(), ms == 400);
+                assert_eq!(cx.debug_bounds("nav-3").unwrap(), before);
+                cx.simulate_modifiers_change(Default::default());
+                cx.background_executor
+                    .advance_clock(Duration::from_millis(400));
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("tip-Ctrl+4").is_none());
+            }
+        })
+    }
     fn with_window(test: impl FnOnce(&Worker, &Entity<Desktop>, &mut VisualTestContext)) {
         with_fixture(|_| {}, test)
     }
@@ -1311,6 +1540,7 @@ mod native_ui {
                     rows: vec![],
                     filters: Filters::new(cx),
                     applied: Filter::default(),
+                    keys: Default::default(),
                     selected_row: None,
                     ledger_scroll: Default::default(),
                     pages: 1,
@@ -2549,19 +2779,8 @@ mod native_ui {
                 cx.run_until_parked();
                 let nav = cx.debug_bounds("nav-3").unwrap();
                 let title = cx.debug_bounds("nav-title-3").unwrap();
-                let hint = cx.debug_bounds("nav-key-3").unwrap();
-                assert!(
-                    hint.right() <= nav.right()
-                        && title.left() >= nav.left()
-                        && hint.bottom() <= nav.bottom()
-                        && title.top() >= nav.top(),
-                    "{width}: {nav:?} {title:?} {hint:?}"
-                );
-                if width < 960. {
-                    assert!(title.bottom() <= hint.top());
-                } else {
-                    assert!(title.right() < hint.left());
-                }
+                assert!(title.left() >= nav.left() && title.right() <= nav.right());
+                assert!(cx.debug_bounds("tip-Ctrl+4").is_none());
                 for id in ["action-3", "delete-0"] {
                     let b = cx.debug_bounds(id).unwrap();
                     assert!(
@@ -3181,7 +3400,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+keys:Default::default(),                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {

@@ -226,9 +226,10 @@ impl Desktop {
     }
     pub(super) fn category_panel(&self, e: &Editor, cx: &mut Context<Self>) -> Div {
         let direction = if e.income { "收入" } else { "支出" };
+        use crate::KeyTip;
         let row = || div().flex().items_center().gap_3();
         let action = |id: &'static str, label: &'static str| {
-            button(id, label).on_click(cx.listener(move |s, _, w, cx| {
+            button(self.hints(), id, label).on_click(cx.listener(move |s, _, w, cx| {
                 s.category_action(id, w, cx);
             }))
         };
@@ -271,7 +272,11 @@ impl Desktop {
         }
         let pages = e.items(&self.catalog).count().div_ceil(SIZE).max(1);
         let mut panel = panel
-            .child("↑↓ 选本页分类 · F2 改名 · F4 停用或启用 · 未分类不可修改")
+            .child(
+                div()
+                    .child("未分类不可修改")
+                    .tip(self.hints(), "↑↓ 选本页分类"),
+            )
             .child(
                 row()
                     .child(action(
@@ -304,6 +309,7 @@ impl Desktop {
                     };
                     line = line.child(
                         button(
+                            false,
                             id,
                             if rename {
                                 "改名"
@@ -312,6 +318,10 @@ impl Desktop {
                             } else {
                                 "启用"
                             },
+                        )
+                        .tip(
+                            self.hints() && e.cursor == i,
+                            if rename { "F2" } else { "F4" },
                         )
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.category_row(i, rename, w, cx);

@@ -571,6 +571,7 @@ impl Desktop {
     }
     pub(super) fn assistant_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.assistant;
+        use crate::KeyTip;
         let action = |id: &'static str, text: &'static str| {
             div()
                 .id(id)
@@ -579,7 +580,7 @@ impl Desktop {
                     button.role(gpui::Role::Button).aria_label(text)
                 })
                 .cursor_pointer()
-                .child(text)
+                .caption(self.hints(), text)
         };
         let destination = a
             .active
@@ -600,7 +601,7 @@ impl Desktop {
             .p_6()
             .bg(rgb(theme::SURFACE))
             .rounded(px(theme::RADIUS))
-            .child("记一笔或查支出 Ctrl+F · 例如：上月餐饮花了多少？")
+            .child(div().child("记一笔或查支出 · 例如：上月餐饮花了多少？").tip(self.hints(),"Ctrl+F"))
             .child(div().id("assistant-query").role(gpui::Role::Group).aria_label("记一笔或查支出").child(a.input.clone()))
             .child(
                 div()
@@ -639,7 +640,7 @@ impl Desktop {
                 )
             })
             .when(a.running.is_none() && a.ready.is_none() && a.answer.is_none(), |p| {
-                p.child(action("ai-manual", "转手动记账 F3 · 保留原输入，不发送请求").text_color(rgb(theme::BRAND))
+                p.child(action("ai-manual", "转手动记账 · 保留原输入，不发送请求 F3").text_color(rgb(theme::BRAND))
 .on_click(cx.listener(|v,_,w,cx|{if v.draft.is_none(){v.manual_from_assistant(w,cx)}})))
             })
             .when_some(a.answer.as_ref(), |p, answer| {
