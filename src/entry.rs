@@ -131,7 +131,7 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
-            if matches!(key, "r" | "s")
+            if matches!(key, "r" | "s" | "t")
                 && mods.control
                 && !mods.shift
                 && !mods.alt
@@ -144,13 +144,27 @@ impl Desktop {
                 if s.busy || s.uncertain || s.preview() || d.deleting || d.fields.menu.is_some() {
                     return;
                 }
-                if key == "r"
+                if matches!(key, "r" | "t")
                     && d.review.is_none()
                     && [&d.amount, &d.note, &d.merchant, &d.clock]
                         .iter()
                         .any(|input| input.focus_handle(cx).is_focused(w))
                 {
-                    owner.update(cx, |s, cx| s.review_entry(w, cx));
+                    if key == "t" {
+                        owner.update(cx, |s, cx| {
+                            let d = s.draft.as_mut().unwrap();
+                            if let Some(date) = crate::calendar::local_day() {
+                                d.fields.date = Some(date);
+                                d.fields.month = Some((date.0, date.1));
+                                d.error = None;
+                            } else {
+                                d.error = Some("无法读取本地日期，请手动选择");
+                            }
+                            cx.notify();
+                        });
+                    } else {
+                        owner.update(cx, |s, cx| s.review_entry(w, cx));
+                    }
                 } else if key == "s" && d.review.is_some() && d.review_focus.is_focused(w) {
                     owner.update(cx, |s, cx| s.finish_entry(w, cx));
                 }
@@ -707,9 +721,9 @@ impl Desktop {
                     )
                     .child(match f.date {
                         Some((year, month, day)) => {
-                            format!("交易日期：{year:04}-{month:02}-{day:02}（点击下方更改）")
+                            format!("交易日期：{year:04}-{month:02}-{day:02}（Ctrl+T 选今天）")
                         }
-                        None => "交易日期：请点击下方选择日期".to_owned(),
+                        None => "交易日期：点击选择，Ctrl+T 选今天".to_owned(),
                     })
                     .child(field_frame().child(date))
                     .when(matches!(f.special, Some(Special::Refund(Some(_)))), |el| {

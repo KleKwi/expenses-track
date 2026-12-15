@@ -25,7 +25,7 @@ fn grid((y, m): Month) -> (u32, u32) {
         + lengths[..m as usize - 1].iter().sum::<u32>();
     (start % 7, lengths[m as usize - 1])
 }
-fn local_day() -> Option<Date> {
+pub(super) fn local_day() -> Option<Date> {
     rusqlite::Connection::open_in_memory().ok()?.query_row("SELECT strftime('%Y','now','localtime')+0,strftime('%m','now','localtime')+0,strftime('%d','now','localtime')+0",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).ok()
 }
 pub fn picker(

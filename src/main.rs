@@ -2136,10 +2136,7 @@ mod native_ui {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
             cx.simulate_keystrokes("ctrl-n");
             cx.run_until_parked();
-            view.update(cx, |s, cx| {
-                s.draft.as_mut().unwrap().set_test_date();
-                cx.notify()
-            });
+            cx.simulate_keystrokes("ctrl-t");
             cx.run_until_parked();
             cx.simulate_input("12");
             cx.simulate_keystrokes("ctrl-n");
