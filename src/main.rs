@@ -1505,6 +1505,9 @@ impl Render for Desktop {
                                                 .flex()
                                                 .flex_col()
                                                 .flex_shrink_0()
+                                                .text_color(rgb(theme::MUTED))
+                                                .text_xs()
+                                                .w(px(78.))
                                                 .child(e.day.clone())
                                                 .children(e.occurred_time.clone().map(|time| {
                                                     div()
@@ -1516,15 +1519,49 @@ impl Render for Desktop {
                                         .child(
                                             div()
                                                 .max_w(px(88.))
+                                                .rounded_md()
+                                                .px_2()
+                                                .py_1()
+                                                .text_xs()
+                                                .text_color(rgb(theme::BRAND))
+                                                .bg(rgb(theme::BG))
                                                 .truncate()
                                                 .child(e.category.clone()),
                                         )
-                                        .child(div().flex_1().min_w_0().truncate().child(
-                                            transaction_summary(e.merchant.as_deref(), &e.note),
-                                        ))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .child(transaction_summary(
+                                                            e.merchant.as_deref(),
+                                                            &e.note,
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .debug_selector(move || {
+                                                            format!("row-source-{index}")
+                                                        })
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(rgb(theme::MUTED))
+                                                        .child(e.source_label),
+                                                ),
+                                        )
                                         .child(
                                             div()
                                                 .whitespace_nowrap()
+                                                .debug_selector(move || {
+                                                    format!("row-amount-{index}")
+                                                })
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .flex_shrink_0()
                                                 .text_color(rgb(if e.special.is_some() {
                                                     theme::BRAND
                                                 } else if e.income {
@@ -1541,10 +1578,16 @@ impl Render for Desktop {
                                                     yuan(e.fen as i128)
                                                 )),
                                         )
+                                        .when(e.income || e.special.is_some(), |el| {
+                                            el.child(div().w(px(48.)).flex_shrink_0())
+                                        })
                                         .when(!e.income && e.special.is_none(), |el| {
                                             el.child(
                                                 div()
                                                     .id(("refund-row", index))
+                                                    .w(px(48.))
+                                                    .flex_shrink_0()
+                                                    .text_right()
                                                     .cursor_pointer()
                                                     .text_color(rgb(theme::BRAND))
                                                     .child("记退款")
@@ -1563,6 +1606,9 @@ impl Render for Desktop {
                                         .child(
                                             div()
                                                 .id(("edit", index))
+                                                .w(px(48.))
+                                                .flex_shrink_0()
+                                                .text_right()
                                                 .debug_selector(move || format!("edit-{index}"))
                                                 .cursor_pointer()
                                                 .text_color(rgb(theme::BRAND))
@@ -3290,7 +3336,7 @@ mod native_ui {
                     )
                 });
             }
-            for width in [1024., 772., 720., 1100.] {
+            for width in [1440., 1180., 1024., 772., 720., 1100.] {
                 let height = if width == 1024. { 550. } else { 900. };
                 cx.simulate_resize(gpui::size(px(width), px(height)));
                 cx.run_until_parked();
@@ -3298,6 +3344,14 @@ mod native_ui {
                 let title = cx.debug_bounds("nav-title-3").unwrap();
                 assert!(title.left() >= nav.left() && title.right() <= nav.right());
                 assert!(cx.debug_bounds("tip-Ctrl+4").is_none());
+                let source = cx.debug_bounds("row-source-0").unwrap();
+                let amount = cx.debug_bounds("row-amount-0").unwrap();
+                assert!(
+                    source.size.width > px(0.)
+                        && source.right() <= amount.left()
+                        && amount.right() <= cx.debug_bounds("edit-0").unwrap().left(),
+                    "{width} {source:?} {amount:?}"
+                );
                 for id in ["action-3", "delete-0"] {
                     let b = cx.debug_bounds(id).unwrap();
                     assert!(
