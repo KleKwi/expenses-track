@@ -1,0 +1,253 @@
+//! Paint-only motion: keep the original button's layout, ID, accessibility and handlers.
+use gpui::{
+    A11ySubtreeBuilder, Animation, AnimationExt, App, Bounds, DispatchPhase, Div, Element,
+    ElementId, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, IntoElement,
+    LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, Stateful, Styled, Window,
+    accesskit, rgb,
+};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// Keep the outgoing tree mounted for this long; the owner controls removal and input.
+pub const EXIT_MS: u64 = 120;
+
+/// Use a fresh key per transition, stable across frames within the transition.
+pub fn page(
+    id: impl Into<ElementId>,
+    el: impl Styled + IntoElement + 'static,
+    exiting: bool,
+) -> impl IntoElement {
+    fade(id, el, exiting, 180)
+}
+
+pub fn modal(
+    id: impl Into<ElementId>,
+    el: impl Styled + IntoElement + 'static,
+    exiting: bool,
+) -> impl IntoElement {
+    fade(id, el, exiting, 160)
+}
+
+fn fade(
+    id: impl Into<ElementId>,
+    el: impl Styled + IntoElement + 'static,
+    exiting: bool,
+    enter_ms: u64,
+) -> impl IntoElement {
+    let duration = Duration::from_millis(if exiting { EXIT_MS } else { enter_ms });
+    el.with_animation(id, Animation::new(duration), move |el, t| {
+        let t = t.clamp(0., 1.);
+        el.opacity(if exiting { 1. - t * t } else { ease(t) })
+    })
+}
+
+fn ease(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+/// Bind events to the original div first. Leave background hover/active styling to this helper.
+pub fn button(
+    id: impl Into<ElementId>,
+    el: Stateful<Div>,
+    normal: u32,
+    hover: u32,
+    pressed: u32,
+) -> impl IntoElement {
+    Button {
+        key: id.into(),
+        el,
+        colors: [normal, hover, pressed].map(rgb),
+    }
+}
+
+struct Button {
+    key: ElementId,
+    el: Stateful<Div>,
+    colors: [Rgba; 3],
+}
+
+struct Tween {
+    down: Rc<Cell<bool>>,
+    from: Rgba,
+    target: Rgba,
+    start: Instant,
+    millis: f32,
+}
+
+impl Tween {
+    fn new(normal: Rgba, now: Instant) -> Self {
+        Self {
+            down: Rc::default(),
+            from: normal,
+            target: normal,
+            start: now,
+            millis: 110.,
+        }
+    }
+
+    fn sample(&self, now: Instant) -> (Rgba, bool) {
+        let t = now.saturating_duration_since(self.start).as_secs_f32() * 1000. / self.millis;
+        if t >= 1. || self.from == self.target {
+            return (self.target, false);
+        }
+        let mix = |a: f32, b: f32| a + (b - a) * ease(t);
+        let color = Rgba {
+            r: mix(self.from.r, self.target.r),
+            g: mix(self.from.g, self.target.g),
+            b: mix(self.from.b, self.target.b),
+            a: 1.,
+        };
+        (color, true)
+    }
+
+    fn advance(&mut self, now: Instant, target: Rgba, pressed: bool) -> (Rgba, bool) {
+        if self.target != target {
+            self.from = self.sample(now).0;
+            self.target = target;
+            self.start = now;
+            self.millis = if pressed { 65. } else { 110. };
+        }
+        self.sample(now)
+    }
+}
+
+// Delegate directly instead of nesting a div or occupying GPUI's single on_hover slot.
+impl Element for Button {
+    type RequestLayoutState = <Stateful<Div> as Element>::RequestLayoutState;
+    type PrepaintState = Option<Hitbox>;
+
+    fn id(&self) -> Option<ElementId> {
+        Element::id(&self.el)
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.el.source_location()
+    }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        self.el.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        self.el.write_a11y_info(node);
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut A11ySubtreeBuilder,
+    ) {
+        self.el.a11y_synthetic_children(prepaint, builder);
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let now = cx.background_executor().now();
+        let down = window.with_global_id(self.key.clone(), |key, window| {
+            window.with_element_state(key, |state: Option<Tween>, _| {
+                let state = state.unwrap_or_else(|| Tween::new(self.colors[0], now));
+                (state.down.clone(), state)
+            })
+        });
+        let view = window.current_view();
+        self.el
+            .interactivity()
+            .capture_any_mouse_down(move |ev, _, cx| {
+                if ev.button == MouseButton::Left && !down.replace(true) {
+                    cx.notify(view);
+                }
+            });
+        self.el.request_layout(id, inspector, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.el.prepaint(id, inspector, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(hitbox) = prepaint.as_ref() {
+            let hovered = hitbox.is_hovered(window);
+            let now = cx.background_executor().now();
+            let (color, moving, down) = window.with_global_id(self.key.clone(), |key, window| {
+                window.with_element_state(key, |state: Option<Tween>, _| {
+                    let mut state = state.unwrap_or_else(|| Tween::new(self.colors[0], now));
+                    let pressed = hovered && state.down.get();
+                    let target = self.colors[usize::from(hovered) + usize::from(pressed)];
+                    let (color, moving) = state.advance(now, target, pressed);
+                    ((color, moving, state.down.clone()), state)
+                })
+            });
+            self.el.style().background = Some(color.into());
+            if moving {
+                window.request_animation_frame();
+            }
+            let view = window.current_view();
+            let hitbox = hitbox.clone();
+            let held = down.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let released =
+                        ev.pressed_button != Some(MouseButton::Left) && held.replace(false);
+                    if released || hovered != hitbox.is_hovered(window) {
+                        cx.notify(view);
+                    }
+                }
+            });
+            // Capture release outside the hitbox as well, including a drag off the button.
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && ev.button == MouseButton::Left
+                    && down.replace(false)
+                {
+                    cx.notify(view);
+                }
+            });
+        }
+        self.el
+            .paint(id, inspector, bounds, layout, prepaint, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_transition_is_continuous_and_stops() {
+        let start = Instant::now();
+        let mut tween = Tween::new(rgb(0), start);
+        assert_eq!(tween.advance(start, rgb(0), false), (rgb(0), false));
+        assert!(tween.advance(start, rgb(0xffffff), false).1);
+        let mid = start + Duration::from_millis(50);
+        let before = tween.sample(mid);
+        assert!(before.0.r > 0. && before.0.r < 1.);
+        assert_eq!(tween.advance(mid, rgb(0), true), before);
+        let end = mid + Duration::from_millis(66);
+        assert_eq!(tween.advance(end, rgb(0), true), (rgb(0), false));
+    }
+}

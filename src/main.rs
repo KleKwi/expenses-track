@@ -1,5 +1,12 @@
 mod assistant;
 mod charts;
+mod motion;
+trait ApplyMotion: IntoElement + Sized {
+    fn apply<T: IntoElement>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+impl<T: IntoElement> ApplyMotion for T {}
 
 // Windows translates these hit regions into caption messages, including WM_CLOSE.
 fn title_bar(maximized: bool) -> impl IntoElement {
@@ -169,6 +176,8 @@ impl Filters {
 }
 #[derive(Default)]
 struct KeyHints {
+    last_overlay: bool,
+    reveal: usize,
     assistant_return: Option<FocusHandle>,
     root: Option<FocusHandle>,
     visible: bool,
@@ -1240,7 +1249,6 @@ impl Render for Desktop {
                     .cursor_pointer()
                     .bg(rgb(if active { theme::SELECTED } else { theme::NAV }))
                     .text_color(rgb(if active { theme::BRAND } else { theme::MUTED }))
-                    .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(page, cx)))
                     .child(
                         div()
@@ -1254,7 +1262,16 @@ impl Render for Desktop {
                     .tip(
                         self.hints(),
                         ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"][index],
-                    ),
+                    )
+                    .apply(|el| {
+                        motion::button(
+                            ("nav-motion", index),
+                            el,
+                            if active { theme::SELECTED } else { theme::NAV },
+                            theme::SELECTED,
+                            0x324a78,
+                        )
+                    }),
             );
         }
         if !compact && !self.busy && !self.uncertain && !self.preview() {
@@ -1324,6 +1341,12 @@ impl Render for Desktop {
                 }
             }
         }
+        let overlay = self.draft.is_some() || self.keys.assistant_return.is_some();
+        let dismiss = self.keys.last_overlay && !overlay;
+        self.keys.last_overlay = overlay;
+        if dismiss {
+            self.keys.reveal = self.keys.reveal.wrapping_add(1);
+        }
         let content = div()
             .relative()
             .flex_1()
@@ -1391,7 +1414,16 @@ impl Render for Desktop {
                                                 this.navigate(Page::Ledger, cx);
                                             }
                                             w.focus(&this.filters.keyword.focus_handle(cx), cx);
-                                        })),
+                                        }))
+                                        .apply(|el| {
+                                            motion::button(
+                                                "search-motion",
+                                                el,
+                                                theme::BG,
+                                                theme::SURFACE,
+                                                theme::SELECTED,
+                                            )
+                                        }),
                                 )
                             })
                             .child(
@@ -1415,7 +1447,16 @@ impl Render for Desktop {
                                     })
                                     .child("＋ 记一笔")
                                     .tip(self.hints(), "Ctrl+N")
-                                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
+                                    .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx)))
+                                    .apply(|el| {
+                                        motion::button(
+                                            "entry-motion",
+                                            el,
+                                            theme::PRIMARY,
+                                            0x426fef,
+                                            0x2448b0,
+                                        )
+                                    }),
                             ),
                     )
                     .when(self.page == Page::Ledger && !self.preview(), |p| {
@@ -1742,7 +1783,8 @@ impl Render for Desktop {
                             .flex_1()
                             .min_h_0(),
                         )
-                    }),
+                    })
+                    .apply(|el| motion::page(self.page.title(), el, false)),
             )
             .when(!self.preview() && self.draft.is_none(), |root| {
                 root.child(
@@ -1766,7 +1808,6 @@ impl Render for Desktop {
                         .bg(rgb(0x304f9b))
                         .border_1()
                         .border_color(rgb(0x557eda))
-                        .hover(|s| s.bg(rgb(0x355aab)))
                         .text_color(rgb(theme::ON_PRIMARY))
                         .shadow_lg()
                         .cursor_pointer()
@@ -1776,7 +1817,10 @@ impl Render for Desktop {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child("✦  AI 助手")
                         .tip(self.hints(), "Ctrl+3")
-                        .on_click(cx.listener(|s, _, w, cx| s.toggle_assistant(w, cx))),
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_assistant(w, cx)))
+                        .apply(|el| {
+                            motion::button("launch-motion", el, 0x304f9b, 0x355aab, 0x243665)
+                        }),
                 )
             })
             .when(self.keys.assistant_return.is_some(), |root| {
@@ -1850,7 +1894,8 @@ impl Render for Desktop {
                                         )
                                         .child(self.assistant_panel(cx)),
                                 ),
-                        ),
+                        )
+                        .apply(|el| motion::modal("assistant-in", el, false)),
                 )
             })
             .when(self.draft.is_some(), |root| {
@@ -1868,7 +1913,11 @@ impl Render for Desktop {
             .when(!window.is_fullscreen(), |root| {
                 root.child(title_bar(window.is_maximized()))
             })
-            .child(content)
+            .child(content.with_animation(
+                ("reveal", self.keys.reveal),
+                Animation::new(std::time::Duration::from_millis(motion::EXIT_MS)),
+                |el, t| el.opacity(1. - 0.28 * (1. - t).powi(2)),
+            ))
     }
 }
 
