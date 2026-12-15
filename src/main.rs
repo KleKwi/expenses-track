@@ -850,6 +850,66 @@ impl Desktop {
         div().flex().flex_col().gap_2().child(bar).child(actions)
     }
 }
+impl Desktop {
+    fn transaction_detail(&self) -> impl IntoElement {
+        let index = self.selected_row.unwrap_or(0);
+        let row = &self.rows[index];
+        let kind = row
+            .special
+            .as_ref()
+            .map_or(if row.income { "收入" } else { "支出" }, |s| s.label());
+        let (sign, color) = match kind {
+            "收入" | "退款" => ("+", 0x4dd0b8),
+            "支出" => ("−", 0xff925c),
+            _ => ("", theme::INK),
+        };
+        let field = |title: &'static str, value: String| {
+            div()
+                .mt_3()
+                .flex()
+                .gap_3()
+                .border_t_1()
+                .border_color(rgb(theme::LINE))
+                .pt_3()
+                .child(div().text_color(rgb(theme::MUTED)).child(title))
+                .child(div().flex_1().min_w_0().child(if value.is_empty() {
+                    "—".to_owned()
+                } else {
+                    value
+                }))
+        };
+        div()
+            .id(("transaction-detail", index))
+            .debug_selector(move || format!("detail-{index}"))
+            .w(px(276.))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .rounded(px(theme::RADIUS))
+            .bg(rgb(theme::SURFACE))
+            .p_4()
+            .child(div().text_color(rgb(theme::MUTED)).child("交易详情"))
+            .child(
+                div()
+                    .mt_3()
+                    .text_xl()
+                    .text_color(rgb(color))
+                    .child(format!("{sign}{}", yuan(row.fen as i128))),
+            )
+            .child(field("商户", row.merchant.clone().unwrap_or_default()))
+            .child(field(
+                "时间",
+                format!(
+                    "{} {}",
+                    row.day,
+                    row.occurred_time.as_deref().unwrap_or_default()
+                ),
+            ))
+            .child(field("类型", kind.to_owned()))
+            .child(field("分类", row.category.clone()))
+            .child(field("备注", row.note.clone()))
+    }
+}
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = window.viewport_size().width < px(960.);
@@ -1031,27 +1091,29 @@ impl Render for Desktop {
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
                                 |panel| {
-                                    panel.child("F8 下一笔 · F2 编辑 · Ctrl+D 删除 · F9 下一笔支出 · Ctrl+F9 记退款").child(
-                                div()
+                                    let wide=window.viewport_size().width>=px(1180.);
+                                    let list=div()
                                     .id(("real-entries", self.applied.page))
                                             .track_scroll(&self.ledger_scroll.1)
                                     .flex_1()
-                                    .min_h_0()
+                                    .min_h_0().min_w_0().h_full().rounded(px(theme::RADIUS))
                                     .overflow_y_scroll()
                                     .children(self.rows.iter().enumerate().map(|(index, e)| {
                                         let edit = e.clone();
-                                        let delete = e.clone();let parent=e.clone();let selected=self.selected_row==Some(index);
-                                        div()
+                                        let delete = e.clone();let parent=e.clone();let selected=self.selected_row==Some(index) || (wide && self.selected_row.is_none() && index==0);
+                                        div().id(("ledger-line",index)).debug_selector(move||format!("ledger-line-{index}"))
+                                            .cursor_pointer().hover(|s|s.bg(rgb(theme::SELECTED)))
+                                            .on_click(cx.listener(move |this,_,_,cx|{if !this.busy && this.draft.is_none(){this.selected_row=Some(index);cx.notify();}}))
                                             .flex()
                                             .items_center()
-                                            .gap_4()
+                                            .gap_2()
                                             .p_3()
-                                            .bg(rgb(theme::SURFACE))
+                                            .bg(rgb(if selected {theme::SELECTED}else{theme::SURFACE}))
                                             .border_b_1()
                                             .border_color(rgb(theme::LINE))
                                             .child(div().flex().flex_col().flex_shrink_0().child(e.day.clone())
                                                 .children(e.occurred_time.clone().map(|time|div().text_sm().text_color(rgb(theme::MUTED)).child(time))))
-                                            .child(e.category.clone())
+                                            .child(div().max_w(px(88.)).truncate().child(e.category.clone()))
                                             .child(div().flex_1().min_w_0().truncate().child(transaction_summary(e.merchant.as_deref(), &e.note)))
                                             .child(format!(
                                                 "{} ¥{}.{:02}",
@@ -1086,8 +1148,10 @@ e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
                                                         },
                                                     )),
                                             )
-                                    })),
-                            )
+                                    }));
+                                    panel.child("F8 下一笔 · F2 编辑 · Ctrl+D 删除 · F9 下一笔支出 · Ctrl+F9 记退款").child(
+                                        div().flex().gap_4().flex_1().min_h_0().child(list)
+                                        .when(wide,|layout|layout.child(self.transaction_detail())))
                         },
                     )
                     .when(self.probe && self.page == Page::Ledger, |panel| {
@@ -2502,6 +2566,8 @@ mod native_ui {
                     );
                 }
             }
+            click(cx, "ledger-line-1");
+            view.read_with(cx, |s, _| assert_eq!(s.selected_row, Some(1)));
             let first = cx.debug_bounds("edit-0").unwrap();
             let toolbar = cx.debug_bounds("action-0").unwrap();
             for dy in [-2400., 2400.] {
