@@ -178,6 +178,26 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
+            if !mods.control
+                && !mods.alt
+                && !mods.platform
+                && !mods.shift
+                && !mods.function
+                && matches!(key, "f6" | "f7" | "f8")
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page == crate::Page::Overview && s.draft.is_none() {
+                    let kind = match key {
+                        "f6" => 2,
+                        "f7" => 1,
+                        _ => 0,
+                    };
+                    owner.update(cx, |s, cx| s.open_metric(kind, cx));
+                    cx.stop_propagation();
+                    return;
+                }
+            }
             if mods.control
                 && !mods.shift
                 && !mods.alt

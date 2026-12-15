@@ -297,6 +297,46 @@ impl Desktop {
     }
 }
 impl Desktop {
+    fn open_metric(&mut self, kind: usize, cx: &mut Context<Self>) {
+        if self.busy
+            || self.uncertain
+            || self.draft.is_some()
+            || self.preview()
+            || self.page != Page::Overview
+        {
+            return;
+        }
+        let Some((a, b)) = self
+            .overview
+            .as_ref()
+            .filter(|m| m.count > 0)
+            .and_then(|m| m.range.clone())
+        else {
+            return;
+        };
+        let parse = |d: &str| {
+            Some((
+                d[..4].parse().ok()?,
+                d[5..7].parse().ok()?,
+                d[8..].parse().ok()?,
+            ))
+        };
+        self.filters = Filters::new(cx);
+        self.filters.dates = [parse(&a), parse(&b)];
+        self.filters.kind = kind;
+        self.applied = Filter {
+            start: Some(a.clone()),
+            end: Some(b.clone()),
+            income: match kind {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            },
+            ..Default::default()
+        };
+        self.page = Page::Ledger;
+        self.request(None, cx)
+    }
     fn show_month(&mut self, m: expenses_track::storage::Matches) {
         let (start, _) = m.range.as_ref().unwrap();
         self.status = format!("{}　·　{} 笔", &start[..7], m.count);
@@ -352,19 +392,18 @@ impl Desktop {
         if m.count == 0 {
             return panel.child(div().p_6().child("本月暂无流水，点击「记一笔」开始记录"));
         }
-        let (start, end) = m.range.clone().unwrap();
+
         panel = panel.child(
             div().flex().flex_wrap().gap_4().children(
                 [
-                    ("收入", m.income, 2),
-                    ("净支出", m.expense, 1),
-                    ("结余", m.income - m.expense, 0),
+                    ("收入  F6", m.income, 2),
+                    ("净支出  F7", m.expense, 1),
+                    ("结余  F8", m.income - m.expense, 0),
                 ]
                 .into_iter()
                 .map(|(label, v, kind)| {
                     let amount = yuan(v);
-                    let a = start.clone();
-                    let b = end.clone();
+
                     div()
                         .id(("metric", kind))
                         .debug_selector(move || format!("metric-{kind}"))
@@ -383,33 +422,7 @@ impl Desktop {
                                 .whitespace_nowrap()
                                 .child(amount),
                         )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.busy {
-                                return;
-                            }
-                            let parse = |d: &str| {
-                                Some((
-                                    d[..4].parse().ok()?,
-                                    d[5..7].parse().ok()?,
-                                    d[8..].parse().ok()?,
-                                ))
-                            };
-                            s.filters = Filters::new(cx);
-                            s.filters.dates = [parse(&a), parse(&b)];
-                            s.filters.kind = kind;
-                            s.applied = Filter {
-                                start: Some(a.clone()),
-                                end: Some(b.clone()),
-                                income: match kind {
-                                    1 => Some(false),
-                                    2 => Some(true),
-                                    _ => None,
-                                },
-                                ..Default::default()
-                            };
-                            s.page = Page::Ledger;
-                            s.request(None, cx)
-                        }))
+                        .on_click(cx.listener(move |s, _, _, cx| s.open_metric(kind, cx)))
                 }),
             ),
         );
@@ -1908,7 +1921,21 @@ mod native_ui {
                 assert_eq!(s.overview.as_ref().unwrap().count, 0);
             });
             assert!(cx.debug_bounds("metric-1").is_none());
+            cx.simulate_keystrokes("f7");
+            view.read_with(cx, |s, _| assert_eq!(s.page, Page::Overview));
             click(cx, "month-1");
+            for (key, kind, n) in [("f6", 2, 1), ("f7", 1, 1), ("f8", 0, 2)] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.page, Page::Ledger);
+                    assert_eq!((s.filters.kind, s.rows.len()), (kind, n));
+                    assert_eq!(s.applied.start.as_ref(), Some(&start));
+                    assert_eq!(s.applied.end.as_ref(), Some(&end));
+                });
+                cx.simulate_keystrokes("ctrl-1");
+                cx.run_until_parked();
+            }
             for (card, kind, income) in [("metric-2", 2, Some(true)), ("metric-0", 0, None)] {
                 click(cx, card);
                 view.read_with(cx, |s, _| {
