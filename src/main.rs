@@ -2265,11 +2265,12 @@ mod native_ui {
         with_window(|worker, view, cx| {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
             click(cx, "nav-1");
+            let before = crate::calendar::local_day().unwrap();
             for amount in ["10", "20"] {
                 cx.simulate_keystrokes("ctrl-n");
                 cx.run_until_parked();
                 cx.simulate_input(amount);
-                cx.simulate_keystrokes("ctrl-t ctrl-r");
+                cx.simulate_keystrokes("ctrl-r");
                 cx.run_until_parked();
                 cx.simulate_keystrokes("ctrl-s");
                 cx.run_until_parked();
@@ -2278,13 +2279,16 @@ mod native_ui {
             cx.simulate_keystrokes("f9 f9 ctrl-f9");
             cx.run_until_parked();
             cx.simulate_input("3");
-            cx.simulate_keystrokes("f6 f8 ctrl-t ctrl-r");
+            cx.simulate_keystrokes("f6 f8 ctrl-r");
             cx.run_until_parked();
             cx.simulate_keystrokes("ctrl-s");
             cx.run_until_parked();
             let rows = worker.request(None).unwrap().recv().unwrap().unwrap().rows;
             assert_eq!(rows.len(), 3);
             let refund = rows.iter().find(|r| r.special.is_some()).unwrap();
+            let after = crate::calendar::local_day().unwrap();
+            let days = [before, after].map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}"));
+            assert!(rows.iter().all(|r| days.contains(&r.day)));
             assert_eq!(refund.category, parent.category);
             assert_eq!(
                 refund.special,

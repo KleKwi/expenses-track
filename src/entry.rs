@@ -413,7 +413,10 @@ impl Desktop {
                 note: cx.new(ime_input),
                 merchant: cx.new(ime_input),
                 clock: cx.new(ime_input),
-                fields: Fields::from_catalog(&self.catalog, None),
+                fields: Fields {
+                    date: crate::calendar::local_day(),
+                    ..Fields::from_catalog(&self.catalog, None)
+                },
                 review_focus: cx.focus_handle(),
                 restore,
                 error: None,
@@ -455,7 +458,9 @@ impl Desktop {
         fields.category = index;
         fields.special = Some(Special::Refund(Some(row.id.clone())));
         self.open_entry(w, cx);
-        self.draft.as_mut().unwrap().fields = fields;
+        let draft = self.draft.as_mut().unwrap();
+        fields.date = draft.fields.date;
+        draft.fields = fields;
     }
     pub(super) fn open_row(
         &mut self,
