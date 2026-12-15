@@ -1191,7 +1191,18 @@ mod native_ui {
                 1
             );
             choose(file.clone(), cx);
-            click(cx, "data-cancel");
+            cx.simulate_keystrokes("ctrl-s");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("data-cancel").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("data-open").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("data-panel").is_some());
+            cx.simulate_keystrokes("ctrl-b");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("data-open").is_some());
             assert_eq!(w.request(None).unwrap().recv().unwrap().unwrap().count, 1);
             choose(file, cx);
             click(cx, "data-replace");

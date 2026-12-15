@@ -112,6 +112,21 @@ fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 impl Desktop {
+    pub(super) fn backup_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let id = match (&self.settings.stage, key) {
+            (Stage::Edit, "b") => "data-panel",
+            (Stage::Data, "s") => "data-save",
+            (Stage::Data, "o") => "data-open",
+            (Stage::Data, "escape") => "config-back",
+            (Stage::Replace(..), "escape") => "data-cancel",
+            _ => return false,
+        };
+        if let Err(err) = self.configure(id, cx) {
+            self.settings.message = err.into();
+        }
+        cx.notify();
+        true
+    }
     fn configure(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), &'static str> {
         if self.busy {
             return Ok(());
@@ -226,9 +241,9 @@ impl Desktop {
         let back = || action("config-back", "取消");
         match &a.stage{
  Stage::Categories(editor)=>self.category_panel(editor,cx),
- Stage::Data=>panel.child("账本备份 · 未加密，包含交易、分类及导入历史，不包含 AI 密钥。请选择可信的本地目录。").child(row().child(action("data-save","选择目录并备份")).child(action("data-open","检查备份文件")).child(back())),
- Stage::Replace(path,info,_,safe)=>panel.child(format!("备份：{}",path.display())).child(format!("{} UTC · 有效流水 {} 笔 · 版本 {}",info.created,info.count,info.revision)).child(format!("恢复前安全副本：{}",safe.display())).child("整本替换当前交易、分类及导入历史，不合并。未提交的导入预览和问答将清除。只恢复可信来源的文件。").child(row().child(action("data-replace","确认整本替换")).child(action("data-cancel","取消恢复"))),
- Stage::Edit=>panel.child(row().child(action("categories","分类管理")).child(action("data-panel","备份与恢复")).child(action("config-switch",if a.protocol==Protocol::OpenAi{"OpenAI · 切换协议"}else{"Claude · 切换协议"}))).child("服务地址 · HTTPS Base URL").child(a.base.clone()).child("模型名称").child(a.model.clone()).child(row().child(action("config-review","核对目标")).child(action("config-load","读取已保存配置")).child(action("config-off","关闭 AI")).child(action("config-remove","清除凭据"))),
+ Stage::Data=>panel.child("账本备份 · 未加密，包含交易、分类及导入历史，不包含 AI 密钥。请选择可信的本地目录。").child(row().child(action("data-save","选择目录并备份 Ctrl+S")).child(action("data-open","检查备份文件 Ctrl+O")).child(action("config-back","返回 Esc"))),
+ Stage::Replace(path,info,_,safe)=>panel.child(format!("备份：{}",path.display())).child(format!("{} UTC · 有效流水 {} 笔 · 版本 {}",info.created,info.count,info.revision)).child(format!("恢复前安全副本：{}",safe.display())).child("整本替换当前交易、分类及导入历史，不合并。未提交的导入预览和问答将清除。只恢复可信来源的文件。").child(row().child(action("data-replace","确认整本替换")).child(action("data-cancel","取消恢复 Esc"))),
+ Stage::Edit=>panel.child(row().child(action("categories","分类管理")).child(action("data-panel","备份与恢复 Ctrl+B")).child(action("config-switch",if a.protocol==Protocol::OpenAi{"OpenAI · 切换协议"}else{"Claude · 切换协议"}))).child("服务地址 · HTTPS Base URL").child(a.base.clone()).child("模型名称").child(a.model.clone()).child(row().child(action("config-review","核对目标")).child(action("config-load","读取已保存配置")).child(action("config-off","关闭 AI")).child(action("config-remove","清除凭据"))),
  Stage::Restore(t)=>panel.child(t.destination()).child(row().child(action("config-restore","确认恢复并启用")).child(back())),
  Stage::Review(t)=>panel.child(t.destination()).child("请复制 API Key。点击测试将读取剪贴板文本作为密钥，向上述服务发送最小测试，不含账本。请注意剪贴板历史与同步风险。").child(row().child(action("config-test","粘贴密钥并授权测试")).child(back())),
  Stage::Passed(v)=>panel.child(v.target().destination()).child(row().child(action("config-session","仅本次启用")).child(action("config-save","保存凭据并启用")).child(back())),
