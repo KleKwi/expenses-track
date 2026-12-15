@@ -33,6 +33,21 @@ pub(super) struct Settings {
     stage: Stage,
     pub message: String,
 }
+#[cfg(test)]
+impl Settings {
+    pub(super) fn simulate_testing(&mut self) -> std::sync::Weak<()> {
+        let token = Arc::new(());
+        let guard = Arc::downgrade(&token);
+        self.stage = Stage::Testing(token);
+        guard
+    }
+
+    pub(super) fn simulate_restore(&mut self) {
+        self.stage =
+            Stage::Restore(Target::new(Protocol::Claude, "https://qa.invalid", "qa").unwrap());
+    }
+}
+
 impl Settings {
     pub fn new(cx: &mut Context<Desktop>) -> Self {
         Self {

@@ -1245,6 +1245,34 @@ mod native_ui {
         });
     }
     #[test]
+    fn escape_invalidates_connection_guard_and_cancels_restore() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-4");
+            let guard = view.update(cx, |s, cx| {
+                cx.notify();
+                s.settings.simulate_testing()
+            });
+            cx.run_until_parked();
+            assert!(guard.upgrade().is_some());
+            cx.simulate_keystrokes("escape");
+            assert!(guard.upgrade().is_none());
+            assert!(cx.debug_bounds("config-review").is_some());
+            view.update(cx, |s, cx| {
+                assert!(s.settings.message.contains("无法撤回"));
+                s.settings.simulate_restore();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("config-restore").is_some());
+            cx.simulate_keystrokes("escape");
+            assert!(cx.debug_bounds("config-review").is_some());
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.settings.message, "配置操作已取消");
+                assert!(s.assistant.active.is_none());
+            });
+        });
+    }
+    #[test]
     fn settings_require_target_and_delete_confirmation() {
         with_window(|_, view, cx| {
             click(cx, "nav-4");
