@@ -878,6 +878,8 @@ impl Desktop {
         let button = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label)
                 .debug_selector(move || id.to_string())
                 .cursor_pointer()
                 .rounded(px(theme::RADIUS))
@@ -994,7 +996,6 @@ impl Desktop {
                 let selected = f.income == income && f.special == event;
                 direction = direction.child(
                     button(id, label, selected)
-                        .role(Role::Button)
                         .aria_label(if selected {
                             format!("{label}，已选中")
                         } else {
