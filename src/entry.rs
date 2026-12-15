@@ -184,6 +184,26 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
+            if let Some(o) = owner.upgrade() {
+                let s = o.read(cx);
+                if s.draft.is_none() && s.keys.assistant_return.is_some() {
+                    if !mods.shift
+                        && !mods.alt
+                        && !mods.platform
+                        && !mods.function
+                        && ((!mods.control && key == "escape") || (mods.control && key == "3"))
+                    {
+                        o.update(cx, |s, cx| s.toggle_assistant(w, cx));
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if !((mods.control && matches!(key, "f" | "1" | "2" | "4" | "5"))
+                        || (!mods.control && matches!(key, "f2" | "f3" | "f4" | "f5")))
+                    {
+                        return;
+                    }
+                }
+            }
             if !mods.control
                 && !mods.alt
                 && !mods.platform
@@ -237,7 +257,13 @@ impl Desktop {
                     return;
                 }
                 let page = crate::Page::ALL[(key.as_bytes()[0] - b'1') as usize];
-                owner.update(cx, |s, cx| s.navigate(page, cx));
+                owner.update(cx, |s, cx| {
+                    if page == crate::Page::Assistant {
+                        s.toggle_assistant(w, cx)
+                    } else {
+                        s.navigate(page, cx)
+                    }
+                });
                 cx.stop_propagation();
                 return;
             }
@@ -277,7 +303,7 @@ impl Desktop {
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
-                if s.page == crate::Page::Assistant
+                if s.keys.assistant_return.is_some()
                     && s.draft.is_none()
                     && !s.preview()
                     && !s.uncertain
@@ -765,6 +791,7 @@ impl Desktop {
         cx.notify();
     }
     pub(super) fn finish_saved_draft(&mut self) {
+        self.keys.assistant_return = None;
         let Some(draft) = self.draft.take() else {
             return;
         };

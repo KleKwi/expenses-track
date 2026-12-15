@@ -144,6 +144,7 @@ impl Filters {
 }
 #[derive(Default)]
 struct KeyHints {
+    assistant_return: Option<FocusHandle>,
     root: Option<FocusHandle>,
     visible: bool,
     timer: Option<Task<()>>,
@@ -262,6 +263,24 @@ impl Desktop {
         self.filters.menu = None;
         self.request(None, cx);
     }
+    fn toggle_assistant(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy
+            || self.uncertain
+            || self.draft.is_some()
+            || self.preview()
+            || self.import_page.closing
+        {
+            return;
+        }
+        if let Some(previous) = self.keys.assistant_return.take() {
+            self.assistant.cancel();
+            w.focus(&previous, cx);
+        } else {
+            self.keys.assistant_return = w.focused(cx).or_else(|| self.keys.root.clone());
+            w.focus(&self.assistant_focus(cx), cx);
+        }
+        cx.notify();
+    }
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.busy || self.draft.is_some() {
             return;
@@ -273,6 +292,9 @@ impl Desktop {
         cx.notify();
     }
     fn switch_page(&mut self, page: Page) {
+        if self.keys.assistant_return.take().is_some() {
+            self.assistant.cancel();
+        }
         if self.page != page {
             self.assistant.cancel();
             self.settings.reset();
@@ -339,7 +361,7 @@ impl Desktop {
                     this.catalog = m.catalog.clone();
                 }
                 if let Some(filter) = details {
-                    if this.page != Page::Assistant {
+                    if this.keys.assistant_return.is_none() {
                         cx.notify();
                         return;
                     }
@@ -349,6 +371,7 @@ impl Desktop {
                                 cx.notify();
                                 return;
                             }
+                            this.keys.assistant_return = None;
                             this.apply_answer_filter(filter, cx);
                             this.page = Page::Ledger;
                             this.assistant.message = "明细已核对".into()
@@ -1227,9 +1250,6 @@ impl Render for Desktop {
                                 .child(self.settings_panel(!compact, cx)),
                         )
                     })
-                    .when(self.page == Page::Assistant && !self.preview(), |p| {
-                        p.child(self.assistant_panel(cx))
-                    })
                     .when(self.page == Page::Import && !self.preview(), |p| {
                         p.child(self.import_panel(cx))
                     })
@@ -1428,7 +1448,79 @@ impl Render for Desktop {
                         .justify_center()
                         .child("✦  AI 助手")
                         .tip(self.hints(), "Ctrl+3")
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Page::Assistant, cx))),
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_assistant(w, cx))),
+                )
+            })
+            .when(self.keys.assistant_return.is_some(), |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .items_end()
+                        .pl(px(if compact { 140. } else { 238. }))
+                        .pb(px(if window.viewport_size().height < px(700.) {
+                            12.
+                        } else {
+                            82.
+                        }))
+                        .child(
+                            div()
+                                .id("assistant-float")
+                                .debug_selector(|| "assistant-float".into())
+                                .w(px(395.))
+                                .h(px(528.).min(window.viewport_size().height - px(65.)))
+                                .rounded(px(18.))
+                                .bg(rgb(theme::SURFACE))
+                                .border_1()
+                                .border_color(rgb(theme::LINE))
+                                .shadow_lg()
+                                .flex()
+                                .flex_col()
+                                .p_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child("✦  AI 助手")
+                                        .child(
+                                            div()
+                                                .id("assistant-close")
+                                                .debug_selector(|| "assistant-close".into())
+                                                .role(gpui::Role::Button)
+                                                .aria_label("收起助手")
+                                                .cursor_pointer()
+                                                .p_2()
+                                                .child("收起 ×")
+                                                .tip(self.hints(), "Esc")
+                                                .on_click(cx.listener(|s, _, w, cx| {
+                                                    s.toggle_assistant(w, cx)
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("assistant-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .child(
+                                            div()
+                                                .id("assistant-status")
+                                                .role(gpui::Role::Status)
+                                                .aria_label(self.assistant.message.clone())
+                                                .a11y_synthetic_children(|tree| {
+                                                    tree.parent_node()
+                                                        .set_live(gpui::accesskit::Live::Polite)
+                                                })
+                                                .text_color(rgb(theme::MUTED))
+                                                .child(self.assistant.message.clone()),
+                                        )
+                                        .child(self.assistant_panel(cx)),
+                                ),
+                        ),
                 )
             })
             .when(self.draft.is_some(), |root| {
@@ -1466,6 +1558,21 @@ mod native_ui {
         cx.run_until_parked();
     }
 
+    #[test]
+    fn assistant_overlay_keeps_page() {
+        with_window(|_, view, cx| {
+            for id in ["nav-0", "nav-1", "nav-3", "nav-4"] {
+                click(cx, id);
+                let page = view.read_with(cx, |s, _| s.page);
+                click(cx, "nav-2");
+                assert!(cx.debug_bounds("assistant-float").is_some());
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("assistant-float").is_none());
+                view.read_with(cx, |s, _| assert_eq!(s.page, page));
+            }
+        })
+    }
     #[test]
     fn launcher_clears_navigation() {
         with_window(|_, _, cx| {
@@ -1967,7 +2074,7 @@ mod native_ui {
             cx.simulate_keystrokes("f5");
             cx.run_until_parked();
             view.read_with(cx, |s, _| {
-                assert_eq!(s.page, Page::Assistant);
+                assert!(s.keys.assistant_return.is_some());
                 assert!(s.applied == Filter::default());
                 assert!(s.assistant.message.contains("过期"))
             });
@@ -3056,7 +3163,10 @@ mod native_ui {
             for i in [1, 2, 3, 4, 0] {
                 cx.simulate_keystrokes(&format!("ctrl-{}", i + 1));
                 cx.run_until_parked();
-                view.read_with(cx, |s, _| assert!(s.page == Page::ALL[i]));
+                view.read_with(cx, |s, _| {
+                    assert_eq!(s.keys.assistant_return.is_some(), i == 2);
+                    assert_eq!(s.page, if i == 2 { Page::Ledger } else { Page::ALL[i] })
+                });
             }
             cx.simulate_keystrokes("ctrl-n");
             cx.run_until_parked();
