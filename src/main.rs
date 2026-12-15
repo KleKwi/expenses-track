@@ -769,6 +769,15 @@ impl Render for Desktop {
             nav = nav.child(
                 div()
                     .id(("nav", index))
+                    .role(gpui::Role::Button)
+                    .aria_label(if active {
+                        format!("{}，当前页", page.title())
+                    } else {
+                        page.title().to_owned()
+                    })
+                    .when(!self.preview(), |el| {
+                        el.aria_keyshortcuts(format!("Control+{}", index + 1))
+                    })
                     .debug_selector(move || format!("nav-{index}"))
                     .px(px(if compact { 6. } else { 16. }))
                     .h(px(if compact { 50. } else { 44. }))
@@ -788,6 +797,7 @@ impl Render for Desktop {
                     .child(
                         div()
                             .debug_selector(move || format!("nav-title-{index}"))
+                            .when(active, |el| el.underline())
                             .whitespace_nowrap()
                             .child(page.title()),
                     )
