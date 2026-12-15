@@ -277,7 +277,7 @@ impl Ledger {
             Change::Create(id, e) => self.save(&id, &e).map_err(|_| Failure::Write),
             Change::CreateSpecial(id, e, event) => self
                 .save_event(&id, &e, Some(&event))
-                .map_err(|_| Failure::Write),
+                .map_err(write_failure),
             Change::Replace(row, e) => self.modify(&row, Some(&e)),
             Change::Delete(row) => self.modify(&row, None),
         }
@@ -300,7 +300,7 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         }else{
             tx.execute("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,version=version+1
                 WHERE id=?1 AND version=?2 AND deleted_at IS NULL",params![row.id,row.version])
-        }.map_err(|_|Failure::Write)?;
+        }.map_err(write_failure)?;
         if changed != 1 {
             return Err(Failure::Conflict);
         }
@@ -562,8 +562,22 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 pub enum Failure {
     Unavailable(String),
     Write,
+    RefundConstraint,
     Conflict,
     Refresh,
+}
+fn write_failure(error: rusqlite::Error) -> Failure {
+    match error {
+        rusqlite::Error::SqliteFailure(_, Some(msg))
+            if matches!(
+                msg.as_str(),
+                "退款须关联有效的同分类支出且累计不超过原金额" | "请先处理关联退款"
+            ) =>
+        {
+            Failure::RefundConstraint
+        }
+        _ => Failure::Write,
+    }
 }
 type Response = std::result::Result<Matches, Failure>;
 pub type Reply = Receiver<Response>;
@@ -1061,7 +1075,24 @@ mod tests {
         let r = m.rows.iter().find(|r| r.id == "r").unwrap();
         assert_eq!(r.special, Some(Special::Refund(Some("p".into()))));
         e.fen = 10001;
-        assert!(db.modify(r, Some(&e)).is_err());
+        assert!(matches!(
+            db.modify(r, Some(&e)),
+            Err(Failure::RefundConstraint)
+        ));
+        let parent = m.rows.iter().find(|r| r.id == "p").unwrap();
+        assert!(matches!(
+            db.modify(parent, None),
+            Err(Failure::RefundConstraint)
+        ));
+        e.fen = 7001;
+        assert!(matches!(
+            db.apply(Change::CreateSpecial(
+                "extra".into(),
+                e.clone(),
+                Special::Refund(Some("p".into()))
+            )),
+            Err(Failure::RefundConstraint)
+        ));
         e.fen = 4000;
         db.modify(r, Some(&e)).unwrap();
         assert_eq!(db.search(&f).unwrap().expense, 6000);

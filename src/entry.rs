@@ -691,6 +691,10 @@ impl Desktop {
                                     .map(|_| s)
                             }) {
                                 Ok(summary) => {
+                                    if this.worker.is_some() && this.status.starts_with("保存失败")
+                                    {
+                                        this.status = "正在核对草稿".into();
+                                    }
                                     d.review = Some(summary);
                                     w.focus(&d.review_focus, cx);
                                     d.error = None

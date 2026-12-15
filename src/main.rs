@@ -225,6 +225,14 @@ impl Desktop {
                         this.uncertain = false;
                         this.status = "保存失败：记录已变更或删除，请保留草稿内容，重启核对".into();
                     }
+                    Ok(Err(Failure::RefundConstraint)) if !this.uncertain => {
+                        this.status = if deleting {
+                            "保存失败：请先处理原单的关联退款"
+                        } else {
+                            "保存失败：请核对原单和分类，累计退款不能超过原单金额"
+                        }
+                        .into();
+                    }
                     Ok(Err(Failure::Write)) if !this.uncertain => {
                         this.status = "保存失败，请检查日期、分类和磁盘空间后重试".into();
                     }
