@@ -607,44 +607,70 @@ impl Desktop {
             return panel.child(div().p_6().child("本月暂无流水，点击「记一笔」开始记录"));
         }
 
+        let (average, period) = m
+            .daily_average()
+            .map(|(v, d)| (yuan(v), format!("日均净支出 · {d} 天")))
+            .unwrap_or_else(|| ("—".into(), "日均净支出 · 尚未开始".into()));
         panel = panel.child(
-            div().flex().flex_wrap().gap_4().children(
-                [
-                    ("本月结余  F8", m.income - m.expense, 0),
-                    ("本月收入  F6", m.income, 2),
-                    ("本月净支出  F7", m.expense, 1),
-                ]
-                .into_iter()
-                .map(|(label, v, kind)| {
-                    let amount = yuan(v);
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_4()
+                .children(
+                    [
+                        ("本月结余  F8", m.income - m.expense, 0),
+                        ("本月收入  F6", m.income, 2),
+                        ("本月净支出  F7", m.expense, 1),
+                    ]
+                    .into_iter()
+                    .map(|(label, v, kind)| {
+                        let amount = yuan(v);
 
+                        div()
+                            .id(("metric", kind))
+                            .debug_selector(move || format!("metric-{kind}"))
+                            .flex_1()
+                            .min_w(px(48. + 13. * amount.chars().count() as f32))
+                            .cursor_pointer()
+                            .rounded(px(theme::RADIUS))
+                            .p_4()
+                            .bg(rgb(theme::SURFACE))
+                            .hover(|s| s.bg(rgb(theme::SELECTED)))
+                            .caption(self.hints(), label)
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("total-{kind}"))
+                                    .text_color(rgb(match kind {
+                                        2 => 0x4dd0b8,
+                                        1 => 0xffa479,
+                                        _ => theme::INK,
+                                    }))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_xl()
+                                    .whitespace_nowrap()
+                                    .child(amount),
+                            )
+                            .on_click(cx.listener(move |s, _, _, cx| s.open_metric(kind, cx)))
+                    }),
+                )
+                .child(
                     div()
-                        .id(("metric", kind))
-                        .debug_selector(move || format!("metric-{kind}"))
+                        .debug_selector(|| "metric-3".into())
                         .flex_1()
-                        .min_w(px(48. + 13. * amount.chars().count() as f32))
-                        .cursor_pointer()
+                        .min_w(px(202f32.max(48. + 13. * average.chars().count() as f32)))
                         .rounded(px(theme::RADIUS))
                         .p_4()
                         .bg(rgb(theme::SURFACE))
-                        .hover(|s| s.bg(rgb(theme::SELECTED)))
-                        .caption(self.hints(), label)
+                        .child(period)
                         .child(
                             div()
-                                .debug_selector(move || format!("total-{kind}"))
-                                .text_color(rgb(match kind {
-                                    2 => 0x4dd0b8,
-                                    1 => 0xffa479,
-                                    _ => theme::INK,
-                                }))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .debug_selector(|| "total-3".into())
                                 .text_xl()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .whitespace_nowrap()
-                                .child(amount),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| s.open_metric(kind, cx)))
-                }),
-            ),
+                                .child(average),
+                        ),
+                ),
         );
         let ranks = expenses_track::question::breakdown(m, None);
         let block = |title: &'static str| {
@@ -2874,6 +2900,7 @@ mod native_ui {
                     ("metric-0", "total-0"),
                     ("metric-1", "total-1"),
                     ("metric-2", "total-2"),
+                    ("metric-3", "total-3"),
                 ] {
                     let card = cx.debug_bounds(metric).unwrap();
                     let total = cx.debug_bounds(label).unwrap();

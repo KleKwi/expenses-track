@@ -358,7 +358,8 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
             ..Default::default()
         };
         let f = if let Some(offset) = f.month_offset {
-            let (start, end) = month_range(&tx, offset)?;
+            let (start, end, today) = month_snapshot(&tx, offset)?;
+            result.as_of = Some(today);
             result.range = Some((start.clone(), end.clone()));
             monthly = Filter::default();
             monthly.start = Some(start);
@@ -497,6 +498,7 @@ pub struct Matches {
     pub revision: i64,
     pub category_counts: std::collections::BTreeMap<String, usize>,
     pub range: Option<(String, String)>,
+    as_of: Option<String>,
     pub categories: std::collections::BTreeMap<String, i128>,
     pub daily: std::collections::BTreeMap<String, i128>,
     pub rows: Vec<Row>,
@@ -512,7 +514,10 @@ pub struct Matches {
     pub refund_count: usize,
 }
 fn month_range(tx: &Connection, offset: i32) -> rusqlite::Result<(String, String)> {
-    tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?)))
+    month_snapshot(tx, offset).map(|(a, b, _)| (a, b))
+}
+fn month_snapshot(tx: &Connection, offset: i32) -> rusqlite::Result<(String, String, String)> {
+    tx.query_row("SELECT date('now','localtime','start of month',?1),date('now','localtime','start of month',?1,'+1 month','-1 day'),date('now','localtime')",[format!("{offset} months")],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
 }
 #[test]
 fn net_expense_by_event_month() {
@@ -542,7 +547,53 @@ fn net_expense_by_event_month() {
     let rows = crate::question::breakdown(&next, None);
     assert_eq!((rows[0].tenths, rows[0].count), (None, 0));
 }
+#[test]
+fn elapsed_average_excludes_future_and_rounds_signed_cents() {
+    let mut m = Matches {
+        range: Some(("2024-02-01".into(), "2024-02-29".into())),
+        ..Default::default()
+    };
+    for (day, kind, fen) in [
+        (1, "expense", 101),
+        (2, "transfer", 10000),
+        (3, "refund", 203),
+        (29, "expense", 392),
+    ] {
+        m.record(kind, fen, String::new(), format!("2024-02-{day:02}"))
+            .unwrap();
+    }
+    for (date, want) in [
+        ("2024-01-31", None),
+        ("2024-02-02", Some((51, 2))),
+        ("2024-02-04", Some((-26, 4))),
+        ("2024-03-01", Some((10, 29))),
+    ] {
+        m.as_of = Some(date.into());
+        assert_eq!(m.daily_average(), want);
+    }
+}
 impl Matches {
+    /// Inclusive local calendar days, including zero-spend days; half cents round away from zero.
+    pub fn daily_average(&self) -> Option<(i128, i128)> {
+        let (start, end) = self.range.as_ref()?;
+        let until = self.as_of.as_ref()?.min(end);
+        if until < start {
+            return None;
+        }
+        let days = until
+            .get(8..)?
+            .parse::<i128>()
+            .ok()
+            .filter(|d| (1..=31).contains(d))?;
+        let net: i128 = self
+            .daily
+            .iter()
+            .filter(|(day, _)| *day >= start && *day <= until)
+            .map(|(_, v)| *v)
+            .sum();
+        Some(((net + net.signum() * (days / 2)) / days, days))
+    }
+
     fn record(
         &mut self,
         kind: &str,
