@@ -476,6 +476,13 @@ impl Desktop {
             "记一笔"
         })
         .id("entry")
+        .initial_focus(gpui_widgets::OverlayInitialFocus::Handle(
+            if draft.review.is_some() {
+                draft.review_focus.clone()
+            } else {
+                draft.amount.focus_handle(cx)
+            },
+        ))
         .width(px(460.))
         .mask_closable(false)
         .keyboard_closable(false)
