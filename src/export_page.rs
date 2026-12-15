@@ -66,7 +66,29 @@ fn summary_tracks_export_scope() {
         scope_summary(&Filter::default())
     );
 }
+#[core::prelude::v1::test]
+fn selecting_export_date_resets_browsed_month() {
+    let mut e = Export::default();
+    e.select_date(0, Some((2024, 2, 29)));
+    e.months[1] = Some((2023, 12));
+    e.menu = Some(1);
+    e.select_date(1, Some((2024, 3, 1)));
+    assert_eq!(e.months, [Some((2024, 2)), Some((2024, 3))]);
+    assert_eq!(e.boundary, 1);
+    assert_eq!(e.menu, None);
+    e.select_date(1, None);
+    assert_eq!(e.months[1], None);
+    assert_eq!(e.dates, [Some((2024, 2, 29)), None]);
+}
+
 impl Export {
+    fn select_date(&mut self, i: usize, date: Option<(i32, u32, u32)>) {
+        self.boundary = i;
+        self.dates[i] = date;
+        self.months[i] = date.map(|(y, m, _)| (y, m));
+        self.menu = None;
+    }
+
     fn filter(&self, applied: &Filter) -> Result<Filter, &'static str> {
         let mut f = match self.mode {
             0 => applied.clone(),
@@ -128,8 +150,7 @@ impl Desktop {
                 if date.is_none() && key != "backspace" {
                     self.import_page.message = "无法读取本地日期，请手动选择".into();
                 } else {
-                    e.dates[i] = date;
-                    e.months[i] = date.map(|(y, m, _)| (y, m));
+                    e.select_date(i, date);
                 }
             }
             "s" => {
@@ -243,9 +264,7 @@ impl Desktop {
                     }),
                     cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
                         if let Some(e) = &mut s.import_page.export {
-                            e.boundary = i;
-                            e.dates[i] = *d;
-                            e.menu = None
+                            e.select_date(i, *d);
                         }
                         cx.notify()
                     }),
