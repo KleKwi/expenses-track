@@ -185,8 +185,9 @@ impl Desktop {
                                 .map(|p| {
                                     let text = match &p.action {
                                         Ok(e) => format!(
-                                            "{} · {} {} · {} · {}",
+                                            "{} {} · {} {} · {}",
                                             e.day,
+                                            e.occurred_time.as_deref().unwrap_or_default(),
                                             match &p.event {
                                                 Some(
                                                     expenses_track::storage::ImportEvent::Transfer,
@@ -198,20 +199,38 @@ impl Desktop {
                                                 None => "支出",
                                             },
                                             money(e.fen.into()),
-                                            e.category,
-                                            e.note
+                                            e.category
                                         ),
                                         Err(reason) => format!("跳过 · {reason}"),
                                     };
+                                    let info = match &p.action {
+                                        Ok(e) => [e.merchant.as_deref(), Some(e.note.as_str())]
+                                            .into_iter()
+                                            .flatten()
+                                            .filter(|v| !v.is_empty())
+                                            .collect::<Vec<_>>()
+                                            .join(" · "),
+                                        Err(_) => String::new(),
+                                    };
                                     div()
-                                        .h(px(48.))
-                                        .p_3()
-                                        .truncate()
+                                        .h(px(96.))
+                                        .p_2()
+                                        .flex()
+                                        .flex_col()
                                         .bg(rgb(theme::SURFACE))
-                                        .child(format!(
-                                            "第 {} 行 · {} · {}",
-                                            p.line, p.external_id, text
-                                        ))
+                                        .child(
+                                            div().truncate().child(format!(
+                                                "第 {} 行 · 导入时 · {}",
+                                                p.line, text
+                                            )),
+                                        )
+                                        .child(div().truncate().child(info))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_color(rgb(theme::MUTED))
+                                                .child(p.external_id.clone()),
+                                        )
                                 })
                                 .collect()
                         }),
