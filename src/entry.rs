@@ -190,6 +190,10 @@ impl Desktop {
             if let Some(o) = owner.upgrade() {
                 let s = o.read(cx);
                 if s.draft.as_ref().is_some_and(|d| d.discarding) {
+                    // Let the window receive standalone modifier changes for shortcut hints.
+                    if matches!(key, "control" | "ctrl") {
+                        return;
+                    }
                     if key == "escape" {
                         o.update(cx, |s, cx| s.leave_review(w, cx));
                     } else if key == "enter" && !s.busy && !s.uncertain {

@@ -270,7 +270,7 @@ trait KeyTip: ParentElement + Styled + Sized {
     fn caption(self, show: bool, text: &'static str) -> Self {
         if let Some((label, key)) = text.rsplit_once(' ')
             && (key.starts_with("Ctrl+")
-                || key == "Esc"
+                || matches!(key, "Esc" | "Enter")
                 || key
                     .strip_prefix('F')
                     .is_some_and(|n| n.parse::<u8>().is_ok()))
@@ -2174,7 +2174,28 @@ mod native_ui {
             cx.simulate_input("午饭");
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
-            assert!(cx.debug_bounds("confirm-discard").is_some());
+            let bounds = cx.debug_bounds("confirm-discard").unwrap();
+            assert!(cx.debug_bounds("tip-Enter").is_none());
+            for ms in [150, 400] {
+                cx.simulate_modifiers_change(Modifiers {
+                    control: true,
+                    ..Default::default()
+                });
+                cx.run_until_parked();
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_millis(ms));
+                cx.run_until_parked();
+                assert_eq!(cx.debug_bounds("tip-Enter").is_some(), ms == 400);
+                assert_eq!(cx.debug_bounds("confirm-discard").unwrap(), bounds);
+                cx.simulate_modifiers_change(Default::default());
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| assert!(!s.keys.visible));
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_millis(40));
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("tip-Enter").is_none());
+            }
             cx.simulate_keystrokes("enter");
             cx.run_until_parked();
             view.read_with(cx, |s, _| assert!(s.draft.is_none()));
