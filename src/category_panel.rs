@@ -252,6 +252,9 @@ impl Desktop {
                     .child(
                         div()
                             .debug_selector(|| "cat-input".into())
+                            .id("category-name")
+                            .role(gpui::Role::Group)
+                            .aria_label("分类名称")
                             .child(field.clone()),
                     ),
                 Form::Toggle(t) => panel.child(format!(

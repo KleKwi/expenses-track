@@ -680,6 +680,9 @@ impl Desktop {
                 div()
                     .w(px(200.))
                     .debug_selector(|| "keyword".into())
+                    .id("ledger-search")
+                    .role(gpui::Role::Group)
+                    .aria_label("按商户或备注搜索")
                     .child(f.keyword.clone()),
             );
         for (i, label) in [

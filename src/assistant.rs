@@ -591,7 +591,7 @@ impl Desktop {
             .bg(rgb(theme::SURFACE))
             .rounded(px(theme::RADIUS))
             .child("记一笔或查支出 Ctrl+F · 例如：上月餐饮花了多少？")
-            .child(a.input.clone())
+            .child(div().id("assistant-query").role(gpui::Role::Group).aria_label("记一笔或查支出").child(a.input.clone()))
             .child(
                 div()
                     .text_sm()
