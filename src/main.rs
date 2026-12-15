@@ -1782,6 +1782,23 @@ mod native_ui {
             cx.simulate_keystrokes("f8 f2");
             cx.run_until_parked();
             assert!(cx.debug_bounds("history-back").is_some());
+            for (key, index) in [
+                ("ctrl-pagedown", 2),
+                ("f8", 0),
+                ("f7", 2),
+                ("ctrl-pageup", 0),
+            ] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                assert!(
+                    cx.debug_bounds(if index == 0 {
+                        "detail-0-true"
+                    } else {
+                        "detail-2-true"
+                    })
+                    .is_some()
+                );
+            }
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
             assert!(cx.debug_bounds("batch-0").is_some());

@@ -70,6 +70,8 @@ pub(super) struct ImportPage {
     cursor: Option<usize>,
     batch_cursor: Option<usize>,
     batch_scroll: ScrollHandle,
+    detail_cursor: Option<usize>,
+    detail_scroll: UniformListScrollHandle,
     scroll: UniformListScrollHandle,
     pub(super) closing: bool,
     loading: PreviewTask,
@@ -202,11 +204,36 @@ impl Desktop {
         };
         let id = row.id.clone();
         self.import_page.batch_cursor = Some(i);
-        self.fetch_history(|w| w.batch_rows(id), |p, lines| p.details = Some(lines), cx);
+        self.fetch_history(
+            |w| w.batch_rows(id),
+            |p, lines| {
+                p.detail_cursor = None;
+                p.detail_scroll = Default::default();
+                p.details = Some(lines)
+            },
+            cx,
+        );
     }
     pub(super) fn history_key(&mut self, key: &str, cx: &mut Context<Self>) {
         let p = &mut self.import_page;
-        if self.busy || p.closing || p.details.is_some() {
+        if self.busy || p.closing {
+            return;
+        }
+        if let Some(details) = &p.details {
+            let n = details.len();
+            if n == 0 {
+                return;
+            }
+            let i = match key {
+                "pageup" => 0,
+                "pagedown" => n - 1,
+                "f7" => p.detail_cursor.map_or(n - 1, |i| (i + n - 1) % n),
+                "f8" => p.detail_cursor.map_or(0, |i| (i + 1) % n),
+                _ => return,
+            };
+            p.detail_cursor = Some(i);
+            p.detail_scroll.scroll_to_item(i, ScrollStrategy::Center);
+            cx.notify();
             return;
         }
         let Some((page, rows)) = &p.history else {
@@ -252,6 +279,7 @@ impl Desktop {
                             .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
                     ),
                 )
+                .child("F7 上一行 · F8 下一行 · Ctrl+PgUp 首行 · Ctrl+PgDn 末行")
                 .child(
                     uniform_list(
                         "batch-lines",
@@ -261,8 +289,9 @@ impl Desktop {
                                 return vec![];
                             };
                             range
-                                .filter_map(|i| lines.get(i))
-                                .map(|p| {
+                                .filter_map(|i| lines.get(i).map(|p| (i, p)))
+                                .map(|(i, p)| {
+                                    let selected = s.import_page.detail_cursor == Some(i);
                                     let text = match &p.action {
                                         Ok(e) => format!(
                                             "{} {} · {} {} · {}",
@@ -293,17 +322,18 @@ impl Desktop {
                                         Err(_) => String::new(),
                                     };
                                     div()
+                                        .debug_selector(move || format!("detail-{i}-{selected}"))
                                         .h(px(96.))
                                         .p_2()
                                         .flex()
                                         .flex_col()
                                         .bg(rgb(theme::SURFACE))
-                                        .child(
-                                            div().truncate().child(format!(
-                                                "第 {} 行 · 导入时 · {}",
-                                                p.line, text
-                                            )),
-                                        )
+                                        .child(div().truncate().child(format!(
+                                            "{}第 {} 行 · 导入时 · {}",
+                                            if selected { "▶ " } else { "" },
+                                            p.line,
+                                            text
+                                        )))
                                         .child(div().truncate().child(info))
                                         .child(
                                             div()
@@ -315,6 +345,7 @@ impl Desktop {
                                 .collect()
                         }),
                     )
+                    .track_scroll(&self.import_page.detail_scroll)
                     .flex_1(),
                 );
         }
