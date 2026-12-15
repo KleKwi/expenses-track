@@ -1248,8 +1248,17 @@ mod native_ui {
     fn settings_require_target_and_delete_confirmation() {
         with_window(|_, view, cx| {
             click(cx, "nav-4");
-            click(cx, "config-review");
+            cx.simulate_keystrokes("f9");
             view.read_with(cx, |s, _| assert!(s.settings.message.contains("模型")));
+            cx.simulate_keystrokes("f6 f7");
+            cx.simulate_input("https://example.com");
+            cx.simulate_keystrokes("f8");
+            cx.simulate_input("qa-model");
+            cx.simulate_keystrokes("f9");
+            let msg = view.read_with(cx, |s, _| s.settings.message.clone());
+            assert!(cx.debug_bounds("config-test").is_some(), "{msg}");
+            cx.simulate_keystrokes("f9 ctrl-s escape");
+            assert!(cx.debug_bounds("config-review").is_some());
             click(cx, "config-remove");
             assert!(cx.debug_bounds("config-confirm").is_some());
             click(cx, "config-back");

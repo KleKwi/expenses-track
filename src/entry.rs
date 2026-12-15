@@ -255,7 +255,7 @@ impl Desktop {
                     && !s.uncertain
                     && !s.import_page.closing
                     && owner.update(cx, |s, cx| {
-                        s.category_key(key, w, cx) || s.backup_key(key, cx)
+                        s.category_key(key, w, cx) || s.settings_key(key, w, cx)
                     })
                 {
                     cx.stop_propagation();
