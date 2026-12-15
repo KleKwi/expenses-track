@@ -130,6 +130,22 @@ impl Desktop {
         let owner = cx.weak_entity();
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
+            if event.keystroke.key == "n"
+                && mods.control
+                && !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+            {
+                if let Some(owner) = owner.upgrade() {
+                    let s = owner.read(cx);
+                    if !s.busy && !s.uncertain && s.draft.is_none() && !s.preview() {
+                        owner.update(cx, |s, cx| s.open_entry(w, cx));
+                        cx.stop_propagation();
+                    }
+                }
+                return;
+            }
             if event.keystroke.key != "tab"
                 || mods.control
                 || mods.alt

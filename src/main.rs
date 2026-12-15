@@ -680,7 +680,14 @@ impl Render for Desktop {
                     .bg(rgb(theme::BRAND))
                     .text_color(rgb(theme::SURFACE))
                     .p_3()
-                    .child("＋ 记一笔")
+                    .role(gpui::Role::Button)
+                    .aria_label("记一笔")
+                    .aria_keyshortcuts("Control+N")
+                    .child(if compact {
+                        "＋ 记一笔"
+                    } else {
+                        "＋ 记一笔  Ctrl+N"
+                    })
                     .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx))),
             );
         for (index, page) in Page::ALL.into_iter().enumerate() {
@@ -2127,13 +2134,15 @@ mod native_ui {
     fn entry_tab_and_shift_tab_preserve_both_inputs() {
         with_window(|worker, view, cx| {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
-            click(cx, "new-entry");
+            cx.simulate_keystrokes("ctrl-n");
+            cx.run_until_parked();
             view.update(cx, |s, cx| {
                 s.draft.as_mut().unwrap().set_test_date();
                 cx.notify()
             });
             cx.run_until_parked();
             cx.simulate_input("12");
+            cx.simulate_keystrokes("ctrl-n");
             cx.simulate_keystrokes("tab");
             cx.run_until_parked();
             cx.update(|w, cx| {
