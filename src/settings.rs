@@ -136,7 +136,14 @@ impl Desktop {
                 return true;
             }
             (Stage::Edit, "f9") => "config-review",
-            (Stage::Review(_), "escape") => "config-back",
+            (
+                Stage::Review(_)
+                | Stage::Testing(_)
+                | Stage::Passed(_)
+                | Stage::Restore(_)
+                | Stage::Remove,
+                "escape",
+            ) => "config-back",
             (Stage::Data, "s") => "data-save",
             (Stage::Data, "o") => "data-open",
             (Stage::Data, "escape") => "config-back",
@@ -260,7 +267,7 @@ impl Desktop {
                     .unwrap_or_else(|| "AI 服务 · 已关闭".into()),
             );
         let row = || div().flex().gap_3();
-        let back = || action("config-back", "取消");
+        let back = || action("config-back", "取消 Esc");
         match &a.stage{
  Stage::Categories(editor)=>self.category_panel(editor,cx),
  Stage::Data=>panel.child("账本备份 · 未加密，包含交易、分类及导入历史，不包含 AI 密钥。请选择可信的本地目录。").child(row().child(action("data-save","选择目录并备份 Ctrl+S")).child(action("data-open","检查备份文件 Ctrl+O")).child(action("config-back","返回 Esc"))),

@@ -1264,7 +1264,9 @@ mod native_ui {
             assert!(cx.debug_bounds("config-review").is_some());
             click(cx, "config-remove");
             assert!(cx.debug_bounds("config-confirm").is_some());
-            click(cx, "config-back");
+            cx.simulate_keystrokes("escape");
+            view.read_with(cx, |s, _| assert_eq!(s.settings.message, "配置操作已取消"));
+            assert!(cx.debug_bounds("config-review").is_some());
             assert!(cx.debug_bounds("config-confirm").is_none());
         });
     }
