@@ -176,8 +176,6 @@ impl Filters {
 }
 #[derive(Default)]
 struct KeyHints {
-    last_overlay: bool,
-    reveal: usize,
     assistant_return: Option<FocusHandle>,
     root: Option<FocusHandle>,
     visible: bool,
@@ -1341,12 +1339,6 @@ impl Render for Desktop {
                 }
             }
         }
-        let overlay = self.draft.is_some() || self.keys.assistant_return.is_some();
-        let dismiss = self.keys.last_overlay && !overlay;
-        self.keys.last_overlay = overlay;
-        if dismiss {
-            self.keys.reveal = self.keys.reveal.wrapping_add(1);
-        }
         let content = div()
             .relative()
             .flex_1()
@@ -1911,11 +1903,7 @@ impl Render for Desktop {
             .when(!window.is_fullscreen(), |root| {
                 root.child(title_bar(window.is_maximized()))
             })
-            .child(content.with_animation(
-                ("reveal", self.keys.reveal),
-                Animation::new(std::time::Duration::from_millis(motion::EXIT_MS)),
-                |el, t| el.opacity(1. - 0.28 * (1. - t).powi(2)),
-            ))
+            .child(content)
     }
 }
 
