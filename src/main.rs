@@ -62,7 +62,8 @@ mod tests {
 }
 use expenses_track::storage::{Catalog, Filter};
 use expenses_track::storage::{Change, Failure, Row, Worker};
-use gpui_widgets::{DatePicker, Select, TextInput};
+mod calendar;
+use gpui_widgets::{Select, TextInput};
 struct Filters {
     keyword: Entity<TextInput>,
     dates: [Option<(i32, u32, u32)>; 2],
@@ -447,27 +448,30 @@ impl Desktop {
         let f = &self.filters;
         let mut bar = div().flex().flex_wrap().gap_2().items_center();
         for i in 0..2 {
-            let date = DatePicker::new(if i == 0 { "from" } else { "until" }, f.dates[i])
-                .month(f.months[i])
-                .open(f.menu == Some(i))
-                .allow_clear(true)
-                .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
-                    if *b {
-                        s.filters.menu = Some(i)
-                    } else if s.filters.menu == Some(i) {
-                        s.filters.menu = None
-                    }
-                    cx.notify()
-                }))
-                .on_month_change(cx.listener(move |s, m: &(i32, u32), _, cx| {
+            let date = crate::calendar::picker(
+                if i == 0 { "from" } else { "until" },
+                f.dates[i],
+                f.months[i],
+                f.menu == Some(i),
+                true,
+                cx.listener(move |s, m: &(i32, u32), _, cx| {
                     s.filters.months[i] = Some(*m);
                     cx.notify()
-                }))
-                .on_change(cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
+                }),
+                cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
                     s.filters.dates[i] = *d;
                     s.filters.menu = None;
                     cx.notify()
-                }));
+                }),
+            )
+            .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
+                if *b {
+                    s.filters.menu = Some(i)
+                } else if s.filters.menu == Some(i) {
+                    s.filters.menu = None
+                }
+                cx.notify()
+            }));
             bar = bar.child(if i == 0 { "从" } else { "至" }).child(
                 div()
                     .w(px(158.))
@@ -1827,15 +1831,15 @@ mod native_ui {
             });
             cx.run_until_parked();
             click(cx, "date-0");
-            popup_click(cx, "date-0", 38., 24.);
+            click(cx, "from-day-51");
             view.read_with(cx, |s, _| assert_eq!(s.filters.months[0], Some((2025, 12))));
-            popup_click(cx, "date-0", 240., 24.);
+            click(cx, "from-day-52");
             view.read_with(cx, |s, _| assert_eq!(s.filters.months[0], Some((2026, 1))));
-            for (id, x) in [("date-0", 201.), ("date-1", 165.)] {
+            for (id, day) in [("date-0", "from-day-2"), ("date-1", "until-day-1")] {
                 if id == "date-1" {
                     click(cx, id);
                 }
-                popup_click(cx, id, x, 102.);
+                click(cx, day);
             }
             view.read_with(cx, |s, _| {
                 assert_eq!(s.filters.dates, [Some((2026, 1, 2)), Some((2026, 1, 1))])
@@ -1847,7 +1851,7 @@ mod native_ui {
                 assert!(s.applied.start.is_none());
             });
             click(cx, "date-0");
-            popup_click(cx, "date-0", 165., 102.);
+            click(cx, "from-day-1");
             click(cx, "select-2");
             popup_click(cx, "select-2", 50., 87.);
             click(cx, "action-0");

@@ -1,7 +1,7 @@
 use super::{Desktop, Filter};
 use crate::import_page::button;
 use gpui::{prelude::*, *};
-use gpui_widgets::DatePicker;
+
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -125,34 +125,36 @@ impl Desktop {
         if e.mode == 2 {
             let mut dates = div().flex().gap_3();
             for i in 0..2 {
-                let picker =
-                    DatePicker::new(if i == 0 { "export-from" } else { "export-to" }, e.dates[i])
-                        .month(e.months[i])
-                        .open(e.menu == Some(i))
-                        .allow_clear(true)
-                        .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
-                            if let Some(e) = &mut s.import_page.export {
-                                if *b {
-                                    e.menu = Some(i)
-                                } else if e.menu == Some(i) {
-                                    e.menu = None
-                                }
-                            }
-                            cx.notify()
-                        }))
-                        .on_month_change(cx.listener(move |s, m: &(i32, u32), _, cx| {
-                            if let Some(e) = &mut s.import_page.export {
-                                e.months[i] = Some(*m)
-                            }
-                            cx.notify()
-                        }))
-                        .on_change(cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
-                            if let Some(e) = &mut s.import_page.export {
-                                e.dates[i] = *d;
-                                e.menu = None
-                            }
-                            cx.notify()
-                        }));
+                let picker = crate::calendar::picker(
+                    if i == 0 { "export-from" } else { "export-to" },
+                    e.dates[i],
+                    e.months[i],
+                    e.menu == Some(i),
+                    true,
+                    cx.listener(move |s, m: &(i32, u32), _, cx| {
+                        if let Some(e) = &mut s.import_page.export {
+                            e.months[i] = Some(*m)
+                        }
+                        cx.notify()
+                    }),
+                    cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
+                        if let Some(e) = &mut s.import_page.export {
+                            e.dates[i] = *d;
+                            e.menu = None
+                        }
+                        cx.notify()
+                    }),
+                )
+                .on_open_change(cx.listener(move |s, b: &bool, _, cx| {
+                    if let Some(e) = &mut s.import_page.export {
+                        if *b {
+                            e.menu = Some(i)
+                        } else if e.menu == Some(i) {
+                            e.menu = None
+                        }
+                    }
+                    cx.notify()
+                }));
                 dates = dates
                     .child(if i == 0 { "从" } else { "至" })
                     .child(div().w(px(170.)).child(picker));

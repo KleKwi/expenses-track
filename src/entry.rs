@@ -1,7 +1,7 @@
 use crate::{Desktop, input::ime_input, theme};
 use expenses_track::money::Money;
 use gpui::{prelude::*, *};
-use gpui_widgets::{DatePicker, Modal, Select, TextInput};
+use gpui_widgets::{Modal, Select, TextInput};
 
 use expenses_track::storage::{Catalog, Change, Entry, Row, Special};
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -566,29 +566,32 @@ impl Desktop {
                 .border_color(rgb(0x73859e))
                 .rounded_md()
         };
-        let date = DatePicker::new("entry-date", f.date)
-            .month(f.month)
-            .open(f.menu == Some(Menu::Date))
-            .allow_clear(false)
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                let f = &mut this.draft.as_mut().unwrap().fields;
-                if *open {
-                    f.menu = Some(Menu::Date)
-                } else if f.menu == Some(Menu::Date) {
-                    f.menu = None
-                }
-                cx.notify()
-            }))
-            .on_month_change(cx.listener(|this, m: &(i32, u32), _, cx| {
+        let date = crate::calendar::picker(
+            "entry-date",
+            f.date,
+            f.month,
+            f.menu == Some(Menu::Date),
+            false,
+            cx.listener(|this, m: &(i32, u32), _, cx| {
                 this.draft.as_mut().unwrap().fields.month = Some(*m);
                 cx.notify()
-            }))
-            .on_change(cx.listener(|this, date: &Option<(i32, u32, u32)>, _, cx| {
+            }),
+            cx.listener(|this, date: &Option<(i32, u32, u32)>, _, cx| {
                 let f = &mut this.draft.as_mut().unwrap().fields;
                 f.date = *date;
                 f.menu = None;
                 cx.notify()
-            }));
+            }),
+        )
+        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+            let f = &mut this.draft.as_mut().unwrap().fields;
+            if *open {
+                f.menu = Some(Menu::Date)
+            } else if f.menu == Some(Menu::Date) {
+                f.menu = None
+            }
+            cx.notify()
+        }));
         let category = Select::new("entry-category", f.categories().iter().cloned(), f.category)
             .open(f.menu == Some(Menu::Category))
             .on_open_change(cx.listener(|this, open: &bool, _, cx| {
