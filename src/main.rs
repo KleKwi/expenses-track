@@ -1,4 +1,5 @@
 mod assistant;
+mod charts;
 
 // Windows translates these hit regions into caption messages, including WM_CLOSE.
 fn title_bar(maximized: bool) -> impl IntoElement {
@@ -486,62 +487,129 @@ impl Desktop {
             div()
                 .mt_4()
                 .flex_1()
+                .min_w_0()
                 .bg(rgb(theme::SURFACE))
+                .border_1()
+                .border_color(rgb(theme::LINE))
                 .rounded(px(theme::RADIUS))
                 .p_4()
-                .child(title)
+                .child(div().text_base().mb_2().child(title))
         };
-        panel
-            .child(
+        let shares = ranks.iter().all(|r| r.tenths.is_some()) && m.expense > 0 && !ranks.is_empty();
+        let mut composition = block("支出构成");
+        if shares {
+            composition = composition
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(charts::ring(
+                            ranks.iter().map(|r| r.fen).collect(),
+                            m.expense,
+                        ))
+                        .child(div().flex_1().min_w(px(128.)).children(
+                            ranks.iter().take(5).enumerate().map(|(i, r)| {
+                                let v = r.tenths.unwrap_or_default();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .mb_2()
+                                    .child(
+                                        div().size(px(9.)).rounded_full().bg(rgb(charts::color(i))),
+                                    )
+                                    .child(div().flex_1().truncate().child(r.category.to_owned()))
+                                    .child(format!("{}.{}%", v / 10, v % 10))
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .child(if ranks.len() > 5 {
+                            "仅列前五类，完整金额见排行"
+                        } else {
+                            "占比四舍五入，合计可能不等于 100%"
+                        }),
+                );
+        } else {
+            composition = composition.child(if ranks.is_empty() {
+                "暂无支出"
+            } else {
+                "净支出非正或有分类净额为负，不展示占比"
+            });
+        }
+        let mut daily = block("每日净支出");
+        if let Some((start, end)) = &m.range {
+            let days = end[8..].parse::<usize>().unwrap_or(0);
+            let values: Vec<_> = (1..=days)
+                .map(|i| {
+                    m.daily
+                        .get(&format!("{}{:02}", &start[..8], i))
+                        .copied()
+                        .unwrap_or(0)
+                })
+                .collect();
+            let peak = values.iter().max().copied().unwrap_or(0);
+            daily = daily.child(charts::trend(values)).child(
                 div()
                     .flex()
-                    .gap_4()
-                    .child(
-                        block("支出排行")
-                            .when(ranks.is_empty(), |p| p.child("暂无支出"))
-                            .when(!ranks.is_empty(), |p| {
-                                p.child(if ranks[0].tenths.is_some() {
-                                    "占比四舍五入至一位小数，合计可能不等于 100%"
-                                } else {
-                                    "净支出非正或有分类净额为负，不展示占比"
-                                })
-                            })
-                            .children(ranks.into_iter().map(|row| {
-                                let share = row
-                                    .tenths
-                                    .map(|v| format!("　{}.{}%", v / 10, v % 10))
-                                    .unwrap_or_default();
-                                div().mt_2().child(format!(
-                                    "{}. {}　{}{share}",
-                                    row.rank,
-                                    row.category,
-                                    yuan(row.fen)
-                                ))
-                            })),
-                    )
-                    .child(
-                        block("最近交易")
-                            .min_w_0()
-                            .children(m.rows.iter().take(5).map(|e| {
-                                div().mt_2().truncate().child(format!(
-                                    "{}　{}　{}　{}",
-                                    e.day,
-                                    e.category,
-                                    format!(
-                                        "{} {}",
-                                        e.special
-                                            .as_ref()
-                                            .map_or(if e.income { "+" } else { "−" }, |s| s
-                                                .label()),
-                                        yuan(e.fen as i128)
-                                    ),
-                                    transaction_summary(e.merchant.as_deref(), &e.note)
-                                ))
-                            })),
-                    ),
-            )
+                    .justify_between()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child("1 日")
+                    .child(format!("最高 {}", yuan(peak)))
+                    .child(format!("{days} 日")),
+            );
+        }
+        let rank = block("分类支出排行").children(ranks.into_iter().enumerate().map(|(i, r)| {
+            div()
+                .mt_2()
+                .flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .text_color(rgb(charts::color(i)))
+                        .child(format!("{:02}", r.rank)),
+                )
+                .child(div().flex_1().truncate().child(r.category.to_owned()))
+                .child(yuan(r.fen))
+        }));
+        let recent = block("最近流水").children(m.rows.iter().take(5).map(|e| {
+            let label = transaction_summary(e.merchant.as_deref(), &e.note);
+            div()
+                .mt_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_color(rgb(theme::MUTED))
+                        .child(e.day[5..].to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .child(format!("{}　{}", e.category, label)),
+                )
+                .child(format!(
+                    "{} {}",
+                    e.special
+                        .as_ref()
+                        .map_or(if e.income { "+" } else { "−" }, |s| s.label()),
+                    yuan(e.fen as i128)
+                ))
+        }));
+        panel
+            .child(div().flex().gap_4().child(composition).child(daily))
+            .child(div().flex().gap_4().child(rank).child(recent))
             .when(!m.daily.is_empty(), |p| {
-                p.child(block("每日支出").child(
+                p.child(block("每日明细").child(
                     div().flex().flex_wrap().children(
                         m.daily.iter().map(|(d, v)| {
                             div().p_2().child(format!("{}日  {}", &d[8..], yuan(*v)))
