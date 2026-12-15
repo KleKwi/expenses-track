@@ -2131,6 +2131,33 @@ mod native_ui {
         });
     }
     #[test]
+    fn keyboard_direction_saves_selected_type() {
+        use expenses_track::storage::Special;
+        for (keys, income, special) in [
+            ("f6", true, None),
+            ("f6 f6", false, Some(Special::Refund(None))),
+            ("f6 f6 f6", false, Some(Special::Transfer)),
+            ("f6 f6 f6 f6", false, None),
+        ] {
+            with_window(|worker, _, cx| {
+                cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+                cx.simulate_keystrokes("ctrl-n");
+                cx.run_until_parked();
+                cx.simulate_input("27");
+                cx.simulate_keystrokes("ctrl-t");
+                cx.simulate_keystrokes(keys);
+                cx.simulate_keystrokes("ctrl-r");
+                cx.run_until_parked();
+                cx.simulate_keystrokes("ctrl-s");
+                cx.run_until_parked();
+                let rows = worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].special, special);
+                assert_eq!(rows[0].income, income);
+            });
+        }
+    }
+    #[test]
     fn entry_tab_and_shift_tab_preserve_both_inputs() {
         with_window(|worker, view, cx| {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));

@@ -120,6 +120,38 @@ pub(super) struct Draft {
     original: Option<Row>,
     deleting: bool,
 }
+impl Draft {
+    fn directions(&self) -> Vec<(bool, &'static str, &'static str, Option<Special>)> {
+        if self
+            .fields
+            .special
+            .as_ref()
+            .is_some_and(|s| self.original.is_some() || matches!(s, Special::Refund(Some(_))))
+        {
+            return vec![];
+        }
+        let mut options = vec![(false, "out", "支出", None), (true, "in", "收入", None)];
+        if self.original.is_none() && !self.ai {
+            options.extend([
+                (false, "refund", "退款", Some(Special::Refund(None))),
+                (false, "transfer", "内部转账", Some(Special::Transfer)),
+            ]);
+        }
+        options
+    }
+    fn cycle_direction(&mut self) {
+        let options = self.directions();
+        let f = &mut self.fields;
+        if let Some(i) = options
+            .iter()
+            .position(|(income, _, _, event)| *income == f.income && *event == f.special)
+        {
+            let (income, _, _, event) = &options[(i + 1) % options.len()];
+            f.switch(*income);
+            f.special = event.clone();
+        }
+    }
+}
 #[cfg(all(test, debug_assertions))]
 impl Draft {
     pub(super) fn field_focused(&self, w: &Window, cx: &App, note: bool) -> bool {
@@ -145,8 +177,8 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
-            let category_key = matches!(key, "f7" | "f8") && !mods.control;
-            if (category_key || (matches!(key, "r" | "s" | "t" | "up" | "down") && mods.control))
+            let choice_key = matches!(key, "f6" | "f7" | "f8") && !mods.control;
+            if (choice_key || (matches!(key, "r" | "s" | "t" | "up" | "down") && mods.control))
                 && !mods.shift
                 && !mods.alt
                 && !mods.platform
@@ -164,9 +196,14 @@ impl Desktop {
                         .iter()
                         .any(|input| input.focus_handle(cx).is_focused(w))
                 {
-                    if category_key {
+                    if choice_key {
                         owner.update(cx, |s, cx| {
-                            s.draft.as_mut().unwrap().fields.cycle_category(key == "f8");
+                            let draft = s.draft.as_mut().unwrap();
+                            if key == "f6" {
+                                draft.cycle_direction();
+                            } else {
+                                draft.fields.cycle_category(key == "f8");
+                            }
                             cx.notify();
                         });
                     } else if key != "r" {
@@ -637,22 +674,13 @@ impl Desktop {
         }
         let f = &draft.fields;
         let mut direction = div().flex().gap_2();
-        if let Some(event) = f
-            .special
-            .as_ref()
-            .filter(|s| draft.original.is_some() || matches!(s, Special::Refund(Some(_))))
-        {
-            direction = direction.child(event.label());
+        let directions = draft.directions();
+        if directions.is_empty() {
+            if let Some(event) = &f.special {
+                direction = direction.child(event.label());
+            }
         } else {
-            for (income, id, label, event) in [
-                (false, "out", "支出", None),
-                (true, "in", "收入", None),
-                (false, "refund", "退款", Some(Special::Refund(None))),
-                (false, "transfer", "内部转账", Some(Special::Transfer)),
-            ] {
-                if event.is_some() && (draft.original.is_some() || draft.ai) {
-                    continue;
-                }
+            for (income, id, label, event) in directions {
                 direction = direction.child(
                     button(id, label, f.income == income && f.special == event).on_click(
                         cx.listener(move |this, _, _, cx| {
@@ -738,7 +766,11 @@ impl Desktop {
                         cx.notify();
                     }))
                     .child(direction)
-                    .child("金额（元）")
+                    .child(if draft.directions().is_empty() {
+                        "金额（元）"
+                    } else {
+                        "金额（元） · F6 切换交易类型"
+                    })
                     .child(
                         field_frame()
                             .id("entry-field-0")
