@@ -730,26 +730,76 @@ impl Desktop {
                         }
                     }))));
         }
-        let panel = panel.child(
-            div()
-                .flex()
-                .gap_3()
-                .child(
-                    self.statement_button("export-open", "导出 CSV Ctrl+E")
-                        .on_click(cx.listener(|s, _, _, cx| s.open_export(cx))),
-                )
-                .child(
-                    self.statement_button("history-open", "导入历史 Ctrl+H")
-                        .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
-                )
-                .child(
-                    self.statement_button("pick-import", "选择 CSV / XLSX · Ctrl+O")
-                        .on_click(cx.listener(|s, _, _, cx| s.pick_statement(cx))),
-                ),
-        );
+        let pick = self
+            .statement_button("pick-import", "选择 CSV / XLSX · Ctrl+O")
+            .bg(rgb(theme::PRIMARY))
+            .text_color(rgb(theme::ON_PRIMARY))
+            .on_click(cx.listener(|s, _, _, cx| s.pick_statement(cx)));
+        let toolbar = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                self.statement_button("export-open", "导出 CSV Ctrl+E")
+                    .on_click(cx.listener(|s, _, _, cx| s.open_export(cx))),
+            )
+            .child(
+                self.statement_button("history-open", "导入历史 Ctrl+H")
+                    .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
+            );
         let Some(p) = &self.import_page.preview else {
-            return panel;
+            let sources = [
+                ("支付宝", "CSV"),
+                ("微信支付", "XLSX"),
+                ("账本流水", "CSV / XLSX"),
+            ];
+            return panel
+                .child(
+                    div()
+                        .id("statement-start")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .p_5()
+                                .rounded(px(theme::RADIUS))
+                                .border_1()
+                                .border_color(rgb(theme::LINE))
+                                .bg(rgb(theme::SURFACE))
+                                .child(div().text_xl().child("导入账单"))
+                                .child(div().text_sm().text_color(rgb(theme::MUTED)).child(
+                                    "文件仅在本机解析。先预览并核对重复项，确认后才会写入账本。",
+                                ))
+                                .child(div().flex().flex_wrap().gap_2().children(
+                                    sources.into_iter().map(|(name, format)| {
+                                        div()
+                                            .flex()
+                                            .flex_1()
+                                            .min_w(px(130.))
+                                            .flex_col()
+                                            .gap_1()
+                                            .rounded_lg()
+                                            .bg(rgb(theme::BG))
+                                            .p_3()
+                                            .child(name)
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(rgb(theme::BRAND))
+                                                    .child(format),
+                                            )
+                                    }),
+                                ))
+                                .child(div().flex().child(pick)),
+                        ),
+                )
+                .child(toolbar);
         };
+        let panel = panel.child(toolbar.child(pick));
         let t = p.totals();
         let panel = panel.child(format!(
             "共 {} 行 · 已选 {} 笔 · 收入 {} · 净支出 {} · 待核对 {}",
