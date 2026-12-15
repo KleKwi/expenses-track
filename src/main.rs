@@ -1,4 +1,5 @@
 mod assistant;
+mod bulk;
 mod charts;
 mod composer;
 mod motion;
@@ -294,6 +295,7 @@ struct Desktop {
     overview: Option<expenses_track::storage::Matches>,
     filters: Filters,
     applied: Filter,
+    bulk: bulk::Selection,
     selected_row: Option<usize>,
     ledger_scroll: (Filter, ScrollHandle),
     pages: usize,
@@ -369,6 +371,7 @@ impl Desktop {
         if self.page != page {
             self.assistant.cancel();
             self.settings.reset();
+            self.bulk.clear();
             self.page = page;
         }
     }
@@ -389,7 +392,17 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let saving = write.is_some();
-        let deleting = matches!(write, Some(Change::Delete(_)));
+        let bulk = matches!(write, Some(Change::Bulk { .. }));
+        let deleting = matches!(
+            write,
+            Some(
+                Change::Delete(_)
+                    | Change::Bulk {
+                        category_id: None,
+                        ..
+                    }
+            )
+        );
         let Some(worker) = self.worker.as_ref() else {
             return;
         };
@@ -469,6 +482,7 @@ impl Desktop {
                             this.ledger_scroll = (this.applied.clone(), ScrollHandle::new());
                         }
                         this.selected_row = None;
+                        this.bulk.refresh(this.applied.clone(), &mut result);
                         this.ledger_stats = SidebarStats::from(&result);
                         this.rows = std::mem::take(&mut result.rows);
                         if saving {
@@ -493,6 +507,13 @@ impl Desktop {
                                 yuan(result.expense)
                             )
                         };
+                    }
+                    Ok(Err(Failure::RefundConstraint)) if bulk => {
+                        this.status = "未修改任何账单：请一并选择原支出和关联退款".into();
+                    }
+                    Ok(Err(Failure::Conflict)) if bulk => {
+                        this.bulk.clear();
+                        this.status = "账单已变化，请刷新后重新选择".into();
                     }
                     Ok(Err(Failure::Conflict)) => {
                         this.uncertain = false;
@@ -1623,6 +1644,7 @@ impl Render for Desktop {
                                         || (wide && self.selected_row.is_none() && index == 0);
                                     div()
                                         .id(("ledger-line", index))
+                                        .child(self.check_row(index, e, cx))
                                         .debug_selector(move || format!("ledger-line-{index}"))
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1798,15 +1820,20 @@ impl Render for Desktop {
                                             )
                                         })
                                 }));
-                            panel.tip(self.hints(), "F8 下一笔 · F9 下一笔支出").child(
-                                div()
-                                    .flex()
-                                    .gap_4()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(list)
-                                    .when(wide, |layout| layout.child(self.transaction_detail())),
-                            )
+                            panel
+                                .child(self.bulk_bar(cx))
+                                .tip(self.hints(), "F8 下一笔 · F9 下一笔支出")
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_4()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .child(list)
+                                        .when(wide, |layout| {
+                                            layout.child(self.transaction_detail())
+                                        }),
+                                )
                         },
                     )
                     .when(self.probe && self.page == Page::Ledger, |panel| {
@@ -2415,6 +2442,7 @@ mod native_ui {
                     keys: Default::default(),
                     page_motion: Default::default(),
                     overlays: Default::default(),
+                    bulk: Default::default(),
                     selected_row: None,
                     ledger_scroll: Default::default(),
                     pages: 1,
@@ -3665,6 +3693,46 @@ mod native_ui {
         });
     }
     #[test]
+    fn bulk_cross_page() {
+        with_window(|worker, view, cx| {
+            for i in 0..31 {
+                let e = Entry {
+                    merchant: None,
+                    occurred_time: None,
+                    income: false,
+                    fen: 100,
+                    day: "2026-01-02".into(),
+                    category: "餐饮".into(),
+                    note: String::new(),
+                };
+                worker
+                    .request(Some(Change::Create(format!("b{i}"), e)))
+                    .unwrap()
+                    .recv()
+                    .unwrap()
+                    .unwrap();
+            }
+            click(cx, "nav-1");
+            click(cx, "pick-0");
+            cx.simulate_keystrokes("ctrl-pagedown");
+            cx.run_until_parked();
+            click(cx, "pick-0");
+            click(cx, "bulk-category");
+            click(cx, "bulk-cat-交通");
+            let read = || worker.request(None).unwrap().recv().unwrap().unwrap();
+            assert_eq!(read().category_counts["交通"], 2);
+            click(cx, "bulk-all");
+            click(cx, "bulk-delete");
+            assert_eq!(read().count, 31);
+            click(cx, "bulk-cancel");
+            assert_eq!(read().count, 31);
+            click(cx, "bulk-delete");
+            click(cx, "bulk-confirm");
+            assert_eq!(read().count, 0);
+            view.read_with(cx, |s, _| assert!(s.rows.is_empty()));
+        });
+    }
+    #[test]
     fn ledger_filters_and_last_page_delete() {
         with_window(|worker, view, cx| {
             for i in 0..31 {
@@ -4347,7 +4415,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-keys:Default::default(),page_motion:Default::default(),overlays:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+keys:Default::default(),page_motion:Default::default(),overlays:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),bulk:Default::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {
