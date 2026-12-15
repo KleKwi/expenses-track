@@ -111,6 +111,29 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn turn_ledger_page(&mut self, next: bool, cx: &mut Context<Self>) {
+        if self.busy
+            || self.uncertain
+            || self.worker.is_none()
+            || self.draft.is_some()
+            || self.page != Page::Ledger
+            || self.preview()
+            || self.probe
+        {
+            return;
+        }
+        let page = self.applied.page;
+        if next && page + 1 < self.pages {
+            self.applied.page += 1;
+        } else if !next && page > 0 {
+            self.applied.page -= 1;
+        } else {
+            return;
+        }
+        self.selected_row = None;
+        self.filters.menu = None;
+        self.request(None, cx);
+    }
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.busy || self.draft.is_some() {
             return;
@@ -575,7 +598,10 @@ impl Desktop {
                     .debug_selector(|| "keyword".into())
                     .child(f.keyword.clone()),
             );
-        for (i, label) in ["查询", "清空", "上一页", "下一页"].into_iter().enumerate() {
+        for (i, label) in ["查询", "清空", "上一页 Ctrl+PgUp", "下一页 Ctrl+PgDn"]
+            .into_iter()
+            .enumerate()
+        {
             let cats = cats.clone();
             let disabled = self.busy
                 || self.worker.is_none()
@@ -653,8 +679,7 @@ impl Desktop {
                                     s.filters = Filters::new(cx);
                                     s.applied = Filter::default()
                                 }
-                                2 => s.applied.page = s.applied.page.saturating_sub(1),
-                                _ => s.applied.page += 1,
+                                _ => return s.turn_ledger_page(i == 3, cx),
                             }
                             s.filters.menu = None;
                             s.request(None, cx)
@@ -1984,6 +2009,20 @@ mod native_ui {
             }
             click(cx, "nav-1");
             view.read_with(cx, |s, _| assert_eq!((s.pages, s.rows.len()), (2, 30)));
+            for (keys, page, count) in [
+                ("ctrl-pageup f8 ctrl-pagedown", 1, 1),
+                ("ctrl-pagedown", 1, 1),
+                ("ctrl-pageup", 0, 30),
+            ] {
+                cx.simulate_keystrokes(keys);
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| {
+                    assert_eq!(
+                        (s.applied.page, s.rows.len(), s.selected_row),
+                        (page, count, None)
+                    )
+                });
+            }
             for width in [772., 720., 1100.] {
                 cx.simulate_resize(gpui::size(px(width), px(900.)));
                 cx.run_until_parked();

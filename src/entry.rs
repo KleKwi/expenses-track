@@ -213,7 +213,8 @@ impl Desktop {
             let row_key = !mods.control
                 && matches!(key, "f8" | "f2")
                 && owner.upgrade().is_some_and(|o| o.read(cx).draft.is_none());
-            if (row_key || delete_key || key == "f9")
+            let paging = mods.control && matches!(key, "pageup" | "pagedown");
+            if (paging || row_key || delete_key || key == "f9")
                 && !mods.shift
                 && !mods.alt
                 && !mods.platform
@@ -231,7 +232,9 @@ impl Desktop {
                     return;
                 }
                 owner.update(cx, |s, cx| {
-                    if mods.control || key == "f2" {
+                    if paging {
+                        s.turn_ledger_page(key == "pagedown", cx);
+                    } else if mods.control || key == "f2" {
                         if let Some(row) = s.selected_row.and_then(|i| s.rows.get(i)).cloned() {
                             if key == "f2" || delete_key {
                                 s.open_row(&row, delete_key, w, cx);
