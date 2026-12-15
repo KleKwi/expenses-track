@@ -67,6 +67,8 @@ pub(super) struct ImportPage {
     pub(super) preview: Option<Preview>,
     confirm: bool,
     replacing: bool,
+    cursor: Option<usize>,
+    scroll: UniformListScrollHandle,
     pub(super) closing: bool,
     loading: PreviewTask,
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
@@ -470,6 +472,40 @@ impl Desktop {
             self.select_file(cx);
         }
     }
+    pub(super) fn review_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let page = &mut self.import_page;
+        if self.busy
+            || self.uncertain
+            || page.confirm
+            || page.closing
+            || page.replacing
+            || page.loading.0.is_some()
+            || page.history.is_some()
+            || page.export.is_some()
+        {
+            return;
+        }
+        let Some(p) = page.preview.as_mut() else {
+            return;
+        };
+        let n = p.items.len();
+        if n == 0 {
+            return;
+        }
+        let i = match key {
+            "f7" => page.cursor.map_or(n - 1, |i| (i + n - 1) % n),
+            "f8" => page.cursor.map_or(0, |i| (i + 1) % n),
+            "f9" | "f10" => {
+                let Some(i) = page.cursor else { return };
+                let _ = p.choose(i, key == "f9");
+                i
+            }
+            _ => return,
+        };
+        page.cursor = Some(i);
+        page.scroll.scroll_to_item(i, ScrollStrategy::Center);
+        cx.notify();
+    }
     pub(super) fn replacing_statement(&self) -> bool {
         self.import_page.replacing
     }
@@ -608,6 +644,7 @@ impl Desktop {
                 );
         }
         panel
+            .child("F7 上一行 · F8 下一行 · F9 保留 · F10 跳过")
             .when(t.pending > 0, |d| {
                 d.child(
                     div()
@@ -703,8 +740,15 @@ impl Desktop {
                                             .flex_1()
                                             .min_w_0()
                                             .child(div().truncate().child(format!(
-                                                "第 {} 行 · {} {}",
-                                                c.line, c.external_id, label
+                                                "{}第 {} 行 · {} {}",
+                                                if s.import_page.cursor == Some(i) {
+                                                    "▶ "
+                                                } else {
+                                                    ""
+                                                },
+                                                c.line,
+                                                c.external_id,
+                                                label
                                             )))
                                             .child(
                                                 div()
@@ -742,7 +786,15 @@ impl Desktop {
                                                     } else {
                                                         theme::SURFACE
                                                     }))
-                                                    .child(if keep { "保留" } else { "跳过" })
+                                                    .child(
+                                                        match (keep, item.selected() == Some(keep))
+                                                        {
+                                                            (true, true) => "已保留",
+                                                            (false, true) => "已跳过",
+                                                            (true, false) => "保留",
+                                                            _ => "跳过",
+                                                        },
+                                                    )
                                                     .on_click(cx.listener(move |s, _, _, cx| {
                                                         if !s.busy {
                                                             if let Some(p) =
@@ -759,6 +811,7 @@ impl Desktop {
                             .collect()
                     }),
                 )
+                .track_scroll(&self.import_page.scroll)
                 .flex_1(),
             )
     }

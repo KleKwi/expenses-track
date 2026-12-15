@@ -1616,7 +1616,23 @@ mod native_ui {
             cx.run_until_parked();
             cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
             cx.run_until_parked();
-            click(cx, "skip-1");
+            cx.simulate_keystrokes("f7 f9");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 2)
+            });
+            cx.simulate_keystrokes("f7 f10");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 1)
+            });
+            cx.simulate_keystrokes("f9");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.import_page.preview.as_ref().unwrap().totals().count, 2)
+            });
+            cx.simulate_keystrokes("f8 f8 f8 f10");
+            cx.run_until_parked();
             cx.simulate_keystrokes("ctrl-o");
             cx.run_until_parked();
             assert!(!cx.did_prompt_for_paths());

@@ -219,6 +219,26 @@ impl Desktop {
                     return;
                 }
             }
+            if !mods.control
+                && !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+                && matches!(key, "f7" | "f8" | "f9" | "f10")
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page == crate::Page::Import
+                    && !s.probe
+                    && s.draft.is_none()
+                    && !s.preview()
+                    && s.import_page.preview.is_some()
+                {
+                    owner.update(cx, |s, cx| s.review_key(key, cx));
+                    cx.stop_propagation();
+                    return;
+                }
+            }
             let delete_key = mods.control && key == "d";
             if delete_key && mods.shift && !mods.alt && !mods.platform && !mods.function {
                 let Some(owner) = owner.upgrade() else { return };
