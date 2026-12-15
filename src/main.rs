@@ -8,8 +8,8 @@ fn title_bar(maximized: bool) -> impl IntoElement {
         .w_full()
         .flex_shrink_0()
         .h(px(34.))
-        .bg(rgb(0x151b26))
-        .text_color(rgb(0xeef3fd))
+        .bg(rgb(theme::NAV))
+        .text_color(rgb(theme::INK))
         .child(
             div()
                 .flex_1()
@@ -45,7 +45,7 @@ fn title_bar(maximized: bool) -> impl IntoElement {
                     s.bg(rgb(if id == "win-close" {
                         0xc42b36
                     } else {
-                        0x2c3444
+                        theme::LINE
                     }))
                 })
                 .window_control_area(area)
@@ -806,8 +806,8 @@ impl Render for Desktop {
                     .debug_selector(|| "new-entry".into())
                     .cursor_pointer()
                     .rounded(px(theme::RADIUS))
-                    .bg(rgb(theme::BRAND))
-                    .text_color(rgb(theme::SURFACE))
+                    .bg(rgb(theme::PRIMARY))
+                    .text_color(rgb(theme::ON_PRIMARY))
                     .p_3()
                     .when(self.draft.is_none(), |button| {
                         button
@@ -2995,7 +2995,7 @@ fn main() {
     let worker = owner.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_widgets::text_input::bind_keys(cx);
-        gpui_widgets::theme::set_theme(gpui_widgets::Theme::light().with_accent(rgb(theme::BRAND)));
+        gpui_widgets::theme::set_theme(gpui_widgets::Theme::dark().with_accent(rgb(theme::BRAND)));
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

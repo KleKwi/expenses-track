@@ -610,8 +610,8 @@ impl Desktop {
             )
             .child("记账和问题解析仅发送本次输入、本地日期、分类名称（问答含停用支出分类）及解析说明。确认保存前不写入账本。")
             .child(
-                action("ai-action", label).bg(rgb(theme::BRAND))
-                    .text_color(rgb(0xffffff))
+                action("ai-action", label).bg(rgb(theme::PRIMARY))
+                    .text_color(rgb(theme::ON_PRIMARY))
                     .p_3()
                     .rounded_md()
                     .on_click(cx.listener(|v, _, w, cx| {

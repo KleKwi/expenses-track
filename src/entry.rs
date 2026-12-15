@@ -885,8 +885,12 @@ impl Desktop {
                 .rounded(px(theme::RADIUS))
                 .px_4()
                 .py_2()
-                .bg(rgb(if active { theme::BRAND } else { theme::BG }))
-                .text_color(rgb(if active { theme::SURFACE } else { theme::INK }))
+                .bg(rgb(if active { theme::PRIMARY } else { theme::BG }))
+                .text_color(rgb(if active {
+                    theme::ON_PRIMARY
+                } else {
+                    theme::INK
+                }))
                 .child(label)
         };
         if let Some(summary) = draft.review.clone() {
@@ -1017,7 +1021,7 @@ impl Desktop {
                 .w_full()
                 .min_w_0()
                 .border_1()
-                .bg(rgb(0xeef3fa))
+                .bg(rgb(theme::SELECTED))
                 .border_color(rgb(0x73859e))
                 .rounded_md()
         };
@@ -1148,19 +1152,21 @@ impl Desktop {
                                 ),
                             ),
                     )
-                    .child(div().text_color(rgb(0xb42318)).id("entry-error").when_some(
-                        draft.error,
-                        |el, message| {
-                            el.role(Role::Alert)
-                                .aria_label(message)
-                                // Windows raises LiveRegionChanged only for named live nodes.
-                                .a11y_synthetic_children(|tree| {
-                                    tree.parent_node()
-                                        .set_live(gpui::accesskit::Live::Assertive);
-                                })
-                                .child(message)
-                        },
-                    )),
+                    .child(
+                        div()
+                            .text_color(rgb(theme::ERROR))
+                            .id("entry-error")
+                            .when_some(draft.error, |el, message| {
+                                el.role(Role::Alert)
+                                    .aria_label(message)
+                                    // Windows raises LiveRegionChanged only for named live nodes.
+                                    .a11y_synthetic_children(|tree| {
+                                        tree.parent_node()
+                                            .set_live(gpui::accesskit::Live::Assertive);
+                                    })
+                                    .child(message)
+                            }),
+                    ),
             )
             .footer(
                 div()

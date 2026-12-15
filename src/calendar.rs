@@ -81,8 +81,8 @@ pub fn picker(
         .flex()
         .flex_col()
         .gap_1()
-        .bg(rgb(0xffffff))
-        .text_color(rgb(0x22324a));
+        .bg(rgb(crate::theme::SURFACE))
+        .text_color(rgb(crate::theme::INK));
     if open {
         let today = local_day();
         let (y, m) = month
@@ -101,7 +101,7 @@ pub fn picker(
                 .justify_center()
                 .h(px(30.))
                 .px_1()
-                .hover(|s| s.bg(rgb(0xdbeafe)))
+                .hover(|s| s.bg(rgb(crate::theme::LINE)))
                 .child(label)
         };
         let mut header = div().flex().items_center().justify_between();
@@ -144,8 +144,10 @@ pub fn picker(
                 row = row.child(
                     action(d as usize, d.to_string())
                         .w(px(40.))
-                        .when(value == date, |s| s.bg(rgb(0xbfdbfe)))
-                        .when(today == date, |s| s.border_1().border_color(rgb(0x2463ab)))
+                        .when(value == date, |s| s.bg(rgb(crate::theme::SELECTED)))
+                        .when(today == date, |s| {
+                            s.border_1().border_color(rgb(crate::theme::BRAND))
+                        })
                         .on_click(move |_, w, cx| change(&date, w, cx)),
                 );
             }
