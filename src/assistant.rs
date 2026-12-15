@@ -575,8 +575,9 @@ impl Desktop {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
-                .role(gpui::Role::Button)
-                .aria_label(text)
+                .when(self.draft.is_none(), |button| {
+                    button.role(gpui::Role::Button).aria_label(text)
+                })
                 .cursor_pointer()
                 .child(text)
         };
@@ -614,6 +615,7 @@ impl Desktop {
                     .p_3()
                     .rounded_md()
                     .on_click(cx.listener(|v, _, w, cx| {
+                        if v.draft.is_some() { return; }
                         if v.assistant.running.is_some() {
                             v.cancel_assistant_wait(cx);
 } else if v.assistant.ready.is_some() { v.review_assistant_draft(w,cx);
@@ -629,7 +631,7 @@ impl Desktop {
                 p.child(
                     action("ai-ask", "授权发送问题并在本地查支出")
                         .on_click(cx.listener(|v, _, _, cx| {
-                            if !v.busy {
+                            if !v.busy && v.draft.is_none() {
                                 v.assistant.ask(v.catalog.clone(),v.worker.clone(), cx);
                             }
                             cx.notify()
@@ -638,7 +640,7 @@ impl Desktop {
             })
             .when(a.running.is_none() && a.ready.is_none() && a.answer.is_none(), |p| {
                 p.child(action("ai-manual", "转手动记账 F3 · 保留原输入，不发送请求").text_color(rgb(theme::BRAND))
-.on_click(cx.listener(|v,_,w,cx|v.manual_from_assistant(w,cx))))
+.on_click(cx.listener(|v,_,w,cx|{if v.draft.is_none(){v.manual_from_assistant(w,cx)}})))
             })
             .when_some(a.answer.as_ref(), |p, answer| {
                 p.child(
@@ -655,14 +657,14 @@ impl Desktop {
                                 .map(|s| div().flex_none().child(s.clone())),
                         ),
                 )
-                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(action("ai-interpret", "单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy{v.assistant.interpret(cx);cx.notify();}}))))
+                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(action("ai-interpret", "单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy && v.draft.is_none(){v.assistant.interpret(cx);cx.notify();}}))))
                 .child(
                     action("ai-details", if answer.stale {
                             "重新计算（仅本地） F5"
                         } else {
                             "查看账单明细 F5"
                         })
-.on_click(cx.listener(|v, _, _, cx| v.assistant_details(cx))),
+.on_click(cx.listener(|v, _, _, cx| {if v.draft.is_none(){v.assistant_details(cx)}})),
                 )
             })
     }
