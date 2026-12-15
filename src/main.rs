@@ -1776,7 +1776,11 @@ mod native_ui {
             assert_eq!(details.iter().filter(|p| p.action.is_ok()).count(), 1);
             cx.simulate_keystrokes("ctrl-h");
             cx.run_until_parked();
-            click(cx, "batch-0");
+            cx.simulate_keystrokes("f2");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("batch-0").is_some());
+            cx.simulate_keystrokes("f8 f2");
+            cx.run_until_parked();
             assert!(cx.debug_bounds("history-back").is_some());
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();

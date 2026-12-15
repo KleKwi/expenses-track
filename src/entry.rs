@@ -232,9 +232,29 @@ impl Desktop {
                     && !s.probe
                     && s.draft.is_none()
                     && !s.preview()
+                    && !s.in_history()
                     && s.import_page.preview.is_some()
                 {
                     owner.update(cx, |s, cx| s.review_key(key, cx));
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            if !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+                && ((mods.control && matches!(key, "pageup" | "pagedown"))
+                    || (!mods.control && matches!(key, "f2" | "f7" | "f8")))
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page == crate::Page::Import
+                    && !s.preview()
+                    && s.draft.is_none()
+                    && s.in_history()
+                {
+                    owner.update(cx, |s, cx| s.history_key(key, cx));
                     cx.stop_propagation();
                     return;
                 }

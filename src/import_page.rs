@@ -68,6 +68,8 @@ pub(super) struct ImportPage {
     confirm: bool,
     replacing: bool,
     cursor: Option<usize>,
+    batch_cursor: Option<usize>,
+    batch_scroll: ScrollHandle,
     scroll: UniformListScrollHandle,
     pub(super) closing: bool,
     loading: PreviewTask,
@@ -180,11 +182,58 @@ impl Desktop {
         self.fetch_history(
             |w| w.history(n),
             move |p, rows| {
+                p.batch_scroll = Default::default();
+                p.batch_cursor = None;
                 p.history = Some((n, rows));
                 p.details = None;
             },
             cx,
         )
+    }
+    fn show_batch(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.busy || self.import_page.closing || self.import_page.details.is_some() {
+            return;
+        }
+        let Some((_, rows)) = &self.import_page.history else {
+            return;
+        };
+        let Some(row) = rows.get(i) else {
+            return;
+        };
+        let id = row.id.clone();
+        self.import_page.batch_cursor = Some(i);
+        self.fetch_history(|w| w.batch_rows(id), |p, lines| p.details = Some(lines), cx);
+    }
+    pub(super) fn history_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let p = &mut self.import_page;
+        if self.busy || p.closing || p.details.is_some() {
+            return;
+        }
+        let Some((page, rows)) = &p.history else {
+            return;
+        };
+        let n = rows.len();
+        let page = *page;
+        match key {
+            "pageup" if page > 0 => self.history_page(page - 1, cx),
+            "pagedown" if n == 20 => self.history_page(page + 1, cx),
+            "f2" => {
+                if let Some(i) = p.batch_cursor {
+                    self.show_batch(i, cx);
+                }
+            }
+            "f7" | "f8" if n > 0 => {
+                let i = if key == "f7" {
+                    p.batch_cursor.map_or(n - 1, |i| (i + n - 1) % n)
+                } else {
+                    p.batch_cursor.map_or(0, |i| (i + 1) % n)
+                };
+                p.batch_cursor = Some(i);
+                p.batch_scroll.scroll_to_item(i);
+                cx.notify();
+            }
+            _ => {}
+        }
     }
     fn history_view(
         &self,
@@ -293,14 +342,20 @@ impl Desktop {
                         )
                     }),
             )
+            .child("F7 上一批 · F8 下一批 · F2 查看明细 · Ctrl+PgUp/PgDn 翻页")
             .when(rows.is_empty(), |d| d.child("本页暂无导入记录"))
             .child(
                 div()
                     .id("history-scroll")
+                    .track_scroll(&self.import_page.batch_scroll)
                     .overflow_y_scroll()
                     .flex_1()
                     .children(rows.iter().enumerate().map(|(i, h)| {
-                        let id = h.id.clone();
+                        let marker = if self.import_page.batch_cursor == Some(i) {
+                            "▶ "
+                        } else {
+                            ""
+                        };
                         let summary = |t: &expenses_track::storage::Totals| {
                             format!(
                                 "{} 笔 · 收入 {} · 净支出 {}",
@@ -318,7 +373,7 @@ impl Desktop {
                             .p_3()
                             .rounded_md()
                             .child(format!(
-                                "{} · {} · 跳过 {} 行 · 查看明细 ›",
+                                "{marker}{} · {} · 跳过 {} 行 · 查看明细 ›",
                                 h.created_utc, h.id, h.skipped
                             ))
                             .child(div().text_color(rgb(theme::MUTED)).child(format!(
@@ -326,13 +381,7 @@ impl Desktop {
                                 summary(&h.original),
                                 summary(&h.current)
                             )))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.fetch_history(
-                                    |w| w.batch_rows(id.clone()),
-                                    |p, lines| p.details = Some(lines),
-                                    cx,
-                                )
-                            }))
+                            .on_click(cx.listener(move |s, _, _, cx| s.show_batch(i, cx)))
                     })),
             )
     }
