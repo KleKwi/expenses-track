@@ -302,6 +302,23 @@ impl Desktop {
         self.status = format!("{}　·　{} 笔", &start[..7], m.count);
         self.overview = Some(m);
     }
+    fn change_month(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.busy
+            || self.uncertain
+            || self.draft.is_some()
+            || self.preview()
+            || self.worker.is_none()
+        {
+            return;
+        }
+        self.month = match i {
+            0 => self.month - 1,
+            1 => 0,
+            2 => self.month + 1,
+            _ => self.month,
+        };
+        self.request(None, cx)
+    }
     fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div()
             .id("dashboard")
@@ -325,18 +342,7 @@ impl Desktop {
                                 .p_2()
                                 .text_color(rgb(theme::BRAND))
                                 .child(label)
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    if s.busy || s.worker.is_none() {
-                                        return;
-                                    }
-                                    s.month = match i {
-                                        0 => s.month - 1,
-                                        1 => 0,
-                                        2 => s.month + 1,
-                                        _ => s.month,
-                                    };
-                                    s.request(None, cx)
-                                }))
+                                .on_click(cx.listener(move |s, _, _, cx| s.change_month(i, cx)))
                         }),
                 ),
             );
@@ -1880,6 +1886,21 @@ mod native_ui {
                         "{width} {card:?} {total:?}"
                     );
                 }
+            }
+            for (key, offset, count) in [
+                ("ctrl-pageup", -1, 0),
+                ("ctrl-pagedown", 0, 2),
+                ("ctrl-pagedown", 1, 0),
+                ("ctrl-t", 0, 2),
+            ] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| {
+                    assert_eq!(
+                        (s.month, s.overview.as_ref().unwrap().count),
+                        (offset, count)
+                    )
+                });
             }
             click(cx, "month-0");
             view.read_with(cx, |s, _| {

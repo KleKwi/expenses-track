@@ -183,6 +183,26 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
+                && matches!(key, "pageup" | "pagedown" | "t")
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page == crate::Page::Overview && s.draft.is_none() {
+                    let i = match key {
+                        "pageup" => 0,
+                        "t" => 1,
+                        _ => 2,
+                    };
+                    owner.update(cx, |s, cx| s.change_month(i, cx));
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            if mods.control
+                && !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
                 && matches!(key, "1" | "2" | "3" | "4" | "5")
             {
                 let Some(owner) = owner.upgrade() else { return };
