@@ -1774,11 +1774,15 @@ mod native_ui {
             assert_eq!(history[0].id, id);
             assert_eq!(details.len(), 3);
             assert_eq!(details.iter().filter(|p| p.action.is_ok()).count(), 1);
-            click(cx, "history-open");
+            cx.simulate_keystrokes("ctrl-h");
+            cx.run_until_parked();
             click(cx, "batch-0");
             assert!(cx.debug_bounds("history-back").is_some());
-            click(cx, "history-back");
-            click(cx, "history-close");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("batch-0").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
             view.read_with(cx, |s, _| assert!(s.import_page.message.is_empty()));
             assert!(cx.debug_bounds("pick-import").is_some());
             click(cx, "nav-1");

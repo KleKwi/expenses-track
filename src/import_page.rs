@@ -145,6 +145,37 @@ impl Desktop {
         })
         .detach();
     }
+    pub(super) fn open_history(&mut self, cx: &mut Context<Self>) {
+        let p = &self.import_page;
+        if self.busy
+            || self.uncertain
+            || p.loading.0.is_some()
+            || p.history.is_some()
+            || p.export.is_some()
+            || p.closing
+            || p.replacing
+            || p.confirm
+        {
+            return;
+        }
+        self.history_page(0, cx);
+    }
+    pub(super) fn in_history(&self) -> bool {
+        self.import_page.history.is_some()
+    }
+    pub(super) fn back_history(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.import_page.closing || !self.in_history() {
+            return;
+        }
+        let p = &mut self.import_page;
+        if p.details.take().is_none() {
+            p.history = None;
+            p.message.clear();
+        } else {
+            p.message = "导入历史 · 时间为 UTC，原始金额不随账单修改".into();
+        }
+        cx.notify();
+    }
     fn history_page(&mut self, n: u32, cx: &mut Context<Self>) {
         self.fetch_history(
             |w| w.history(n),
@@ -165,14 +196,10 @@ impl Desktop {
         if let Some(details) = &self.import_page.details {
             return panel
                 .child(
-                    div()
-                        .flex()
-                        .child(button("history-back", "返回批次列表").on_click(cx.listener(
-                            |s, _, _, cx| {
-                                s.import_page.details = None;
-                                cx.notify()
-                            },
-                        ))),
+                    div().flex().child(
+                        button("history-back", "返回批次列表 Esc")
+                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
+                    ),
                 )
                 .child(
                     uniform_list(
@@ -246,13 +273,10 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(button("history-close", "返回导入").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.import_page.history = None;
-                            s.import_page.message.clear();
-                            cx.notify()
-                        },
-                    )))
+                    .child(
+                        button("history-close", "返回导入 Esc")
+                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
+                    )
                     .when(n > 0, |d| {
                         d.child(
                             button("history-prev", "上一页").on_click(
@@ -613,8 +637,8 @@ impl Desktop {
                     })),
                 )
                 .child(
-                    button("history-open", "导入历史")
-                        .on_click(cx.listener(|s, _, _, cx| s.history_page(0, cx))),
+                    button("history-open", "导入历史 Ctrl+H")
+                        .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
                 )
                 .child(
                     button("pick-import", "选择 CSV / XLSX · Ctrl+O")

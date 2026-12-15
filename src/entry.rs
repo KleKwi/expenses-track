@@ -199,21 +199,21 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
-                && ((mods.control && key == "o") || (!mods.control && key == "escape"))
+                && ((mods.control && matches!(key, "o" | "h"))
+                    || (!mods.control && key == "escape"))
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
                 if s.page == crate::Page::Import
                     && !s.probe
                     && s.draft.is_none()
-                    && (key == "o" || s.replacing_statement())
+                    && (key != "escape" || s.replacing_statement() || s.in_history())
                 {
-                    owner.update(cx, |s, cx| {
-                        if key == "o" {
-                            s.pick_statement(cx)
-                        } else {
-                            s.keep_statement(cx)
-                        }
+                    owner.update(cx, |s, cx| match key {
+                        "h" => s.open_history(cx),
+                        "o" => s.pick_statement(cx),
+                        _ if s.in_history() => s.back_history(cx),
+                        _ => s.keep_statement(cx),
                     });
                     cx.stop_propagation();
                     return;
