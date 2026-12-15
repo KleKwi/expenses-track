@@ -2174,7 +2174,8 @@ mod native_ui {
                     cx.simulate_input(value);
                 }
             }
-            click(cx, "review");
+            cx.simulate_keystrokes("ctrl-s ctrl-r");
+            cx.run_until_parked();
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
             cx.update(|w, cx| {
@@ -2186,10 +2187,12 @@ mod native_ui {
                         .field_focused(w, cx, false)
                 )
             });
-            click(cx, "review");
+            cx.simulate_keystrokes("ctrl-s ctrl-r");
+            cx.run_until_parked();
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
             assert!(rows().is_empty());
-            click(cx, "done");
+            cx.simulate_keystrokes("ctrl-s ctrl-s");
+            cx.run_until_parked();
             let saved = rows();
             assert_eq!(saved.len(), 1);
             assert_eq!(saved[0].fen, 1299);

@@ -130,6 +130,33 @@ impl Desktop {
         let owner = cx.weak_entity();
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
+            let key = event.keystroke.key.as_str();
+            if matches!(key, "r" | "s")
+                && mods.control
+                && !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                let Some(d) = s.draft.as_ref() else { return };
+                if s.busy || s.uncertain || s.preview() || d.deleting || d.fields.menu.is_some() {
+                    return;
+                }
+                if key == "r"
+                    && d.review.is_none()
+                    && [&d.amount, &d.note, &d.merchant, &d.clock]
+                        .iter()
+                        .any(|input| input.focus_handle(cx).is_focused(w))
+                {
+                    owner.update(cx, |s, cx| s.review_entry(w, cx));
+                } else if key == "s" && d.review.is_some() && d.review_focus.is_focused(w) {
+                    owner.update(cx, |s, cx| s.finish_entry(w, cx));
+                }
+                cx.stop_propagation();
+                return;
+            }
             if event.keystroke.key == "n"
                 && mods.control
                 && !mods.shift
@@ -370,6 +397,71 @@ impl Desktop {
         }
         cx.notify();
     }
+    fn review_entry(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let d = self.draft.as_mut().unwrap();
+        d.fields.menu = None;
+        match d
+            .fields
+            .summary(d.amount.read(cx).text())
+            .and_then(|s| details(d.merchant.read(cx).text(), d.clock.read(cx).text()).map(|_| s))
+        {
+            Ok(summary) => {
+                if self.worker.is_some() && self.status.starts_with("保存失败") {
+                    self.status = "正在核对草稿".into();
+                }
+                d.review = Some(summary);
+                w.focus(&d.review_focus, cx);
+                d.error = None
+            }
+            Err(error) => d.error = Some(error),
+        }
+        cx.notify()
+    }
+    fn finish_entry(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.preview() {
+            self.close_entry(w, cx);
+            return;
+        }
+        if self.busy || self.worker.is_none() {
+            return;
+        }
+        let Some(d) = self.draft.as_ref() else { return };
+        if d.deleting {
+            if let Some(row) = d.original.clone() {
+                self.request(Some(Change::Delete(row)), cx)
+            }
+            return;
+        }
+        let f = &d.fields;
+        let Some((y, m, day)) = f.date else { return };
+        let Ok(amount) = Money::parse_yuan(d.amount.read(cx).text()) else {
+            return;
+        };
+        let Ok((merchant, occurred_time)) =
+            details(d.merchant.read(cx).text(), d.clock.read(cx).text())
+        else {
+            return;
+        };
+        let e = Entry {
+            merchant,
+            occurred_time,
+            income: f.income,
+            day: format!("{y:04}-{m:02}-{day:02}"),
+            category: f.category_name().expect("核对时已验证分类").to_owned(),
+            fen: amount.fen(),
+            note: d.note.read(cx).text().to_owned(),
+        };
+        self.request(
+            Some(match d.original.clone() {
+                Some(row) => Change::Replace(row, e),
+                None => match f.special.clone() {
+                    Some(event) => Change::CreateSpecial(d.operation.clone(), e, event),
+                    None => Change::Create(d.operation.clone(), e),
+                },
+            }),
+            cx,
+        );
+    }
     pub(super) fn entry_modal(&self, cx: &mut Context<Self>) -> Modal {
         let draft = self.draft.as_ref().unwrap();
         let modal = Modal::new(if draft.deleting {
@@ -483,61 +575,14 @@ impl Desktop {
                                         if draft.deleting {
                                             "确认删除"
                                         } else {
-                                            "确认保存"
+                                            "确认保存 Ctrl+S"
                                         }
                                     }
                                 },
                                 true,
                             )
                             .on_click(cx.listener(|this, _, w, cx| {
-                                if this.preview() {
-                                    this.close_entry(w, cx);
-                                    return;
-                                }
-                                if this.busy || this.worker.is_none() {
-                                    return;
-                                }
-                                let Some(d) = this.draft.as_ref() else { return };
-                                if d.deleting {
-                                    if let Some(row) = d.original.clone() {
-                                        this.request(Some(Change::Delete(row)), cx)
-                                    }
-                                    return;
-                                }
-                                let f = &d.fields;
-                                let Some((y, m, day)) = f.date else { return };
-                                let Ok(amount) = Money::parse_yuan(d.amount.read(cx).text()) else {
-                                    return;
-                                };
-                                let Ok((merchant, occurred_time)) =
-                                    details(d.merchant.read(cx).text(), d.clock.read(cx).text())
-                                else {
-                                    return;
-                                };
-                                let e = Entry {
-                                    merchant,
-                                    occurred_time,
-                                    income: f.income,
-                                    day: format!("{y:04}-{m:02}-{day:02}"),
-                                    category: f
-                                        .category_name()
-                                        .expect("核对时已验证分类")
-                                        .to_owned(),
-                                    fen: amount.fen(),
-                                    note: d.note.read(cx).text().to_owned(),
-                                };
-                                this.request(
-                                    Some(match d.original.clone() {
-                                        Some(row) => Change::Replace(row, e),
-                                        None => match f.special.clone() {
-                                            Some(event) => {
-                                                Change::CreateSpecial(d.operation.clone(), e, event)
-                                            }
-                                            None => Change::Create(d.operation.clone(), e),
-                                        },
-                                    }),
-                                    cx,
-                                );
+                                this.finish_entry(w, cx);
                             })),
                         ),
                 );
@@ -723,28 +768,20 @@ impl Desktop {
                         button("discard", "放弃草稿", false)
                             .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
                     )
-                    .child(button("review", "核对输入", true).on_click(cx.listener(
-                        |this, _, w, cx| {
-                            let d = this.draft.as_mut().unwrap();
-                            d.fields.menu = None;
-                            match d.fields.summary(d.amount.read(cx).text()).and_then(|s| {
-                                details(d.merchant.read(cx).text(), d.clock.read(cx).text())
-                                    .map(|_| s)
-                            }) {
-                                Ok(summary) => {
-                                    if this.worker.is_some() && this.status.starts_with("保存失败")
-                                    {
-                                        this.status = "正在核对草稿".into();
-                                    }
-                                    d.review = Some(summary);
-                                    w.focus(&d.review_focus, cx);
-                                    d.error = None
-                                }
-                                Err(error) => d.error = Some(error),
-                            }
-                            cx.notify()
-                        },
-                    ))),
+                    .child(
+                        button(
+                            "review",
+                            if self.preview() {
+                                "核对输入"
+                            } else {
+                                "核对输入 Ctrl+R"
+                            },
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.review_entry(w, cx);
+                        })),
+                    ),
             )
     }
 }
