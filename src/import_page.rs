@@ -79,6 +79,27 @@ pub(super) struct ImportPage {
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
     details: Option<Vec<expenses_track::storage::Posting>>,
 }
+impl ImportPage {
+    pub(super) fn route(&self) -> &'static str {
+        if self.closing {
+            "close-preview"
+        } else if self.details.is_some() {
+            "batch-details"
+        } else if self.history.is_some() {
+            "history"
+        } else if self.export.is_some() {
+            "export"
+        } else if self.replacing {
+            "replace-file"
+        } else if self.confirm {
+            "confirm-import"
+        } else if self.preview.is_some() {
+            "preview"
+        } else {
+            "import"
+        }
+    }
+}
 #[core::prelude::v1::test]
 fn signed_import_totals() {
     assert_eq!(money(-1001), "−¥10.01");

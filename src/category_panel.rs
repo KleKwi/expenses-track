@@ -13,6 +13,13 @@ enum Form {
     Toggle(Category),
 }
 impl Editor {
+    pub(super) fn route(&self) -> &'static str {
+        match &self.form {
+            None => "categories",
+            Some(Form::Name(..)) => "category-name",
+            Some(Form::Toggle(_)) => "category-toggle",
+        }
+    }
     fn items<'a>(&self, c: &'a Catalog) -> impl Iterator<Item = &'a Category> {
         let income = self.income;
         c.items.iter().filter(move |x| x.income == income)

@@ -278,6 +278,7 @@ trait KeyTip: ParentElement + Styled + Sized {
 impl<T: ParentElement + Styled> KeyTip for T {}
 struct Desktop {
     keys: KeyHints,
+    page_motion: motion::PageFade,
     catalog: Catalog,
     settings: settings::Settings,
     assistant: assistant::Assistant,
@@ -1353,6 +1354,17 @@ impl Render for Desktop {
                 }
             }
         }
+        let route = match self.page {
+            Page::Import => self.import_page.route(),
+            Page::Settings => self.settings.route(),
+            _ => self.page.title(),
+        };
+        let (alpha, animating) = self
+            .page_motion
+            .sample(route, cx.background_executor().now());
+        if animating {
+            window.request_animation_frame();
+        }
         let content = div()
             .relative()
             .flex_1()
@@ -1802,7 +1814,7 @@ impl Render for Desktop {
                             .min_h_0(),
                         )
                     })
-                    .apply(|el| motion::page(self.page.title(), el, false)),
+                    .opacity(alpha),
             )
             .when(!self.preview() && self.draft.is_none(), |root| {
                 root.child(
@@ -2263,6 +2275,7 @@ mod native_ui {
                     filters: Filters::new(cx),
                     applied: Filter::default(),
                     keys: Default::default(),
+                    page_motion: Default::default(),
                     selected_row: None,
                     ledger_scroll: Default::default(),
                     pages: 1,
@@ -4185,7 +4198,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-keys:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+keys:Default::default(),page_motion:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {

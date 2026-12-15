@@ -50,6 +50,19 @@ impl Settings {
 }
 
 impl Settings {
+    pub(super) fn route(&self) -> &'static str {
+        match &self.stage {
+            Stage::Categories(editor) => editor.route(),
+            Stage::Data => "backup",
+            Stage::Replace(..) => "replace-backup",
+            Stage::Edit => "models",
+            Stage::Review(_) => "review-model",
+            Stage::Restore(_) => "restore-model",
+            Stage::Testing(_) => "test-model",
+            Stage::Passed(_) => "tested-model",
+            Stage::Remove => "remove-model",
+        }
+    }
     pub fn new(cx: &mut Context<Desktop>) -> Self {
         Self {
             protocol: Protocol::OpenAi,

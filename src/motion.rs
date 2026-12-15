@@ -14,13 +14,42 @@ use std::{
 /// Keep the outgoing tree mounted for this long; the owner controls removal and input.
 pub const EXIT_MS: u64 = 120;
 
-/// Use a fresh key per transition, stable across frames within the transition.
-pub fn page(
-    id: impl Into<ElementId>,
-    el: impl Styled + IntoElement + 'static,
-    exiting: bool,
-) -> impl IntoElement {
-    fade(id, el, exiting, 180)
+/// Only route changes animate. Keep the element tree stable for scroll, IME and focus.
+#[derive(Default)]
+pub struct PageFade(Option<(&'static str, Instant, f32)>);
+impl PageFade {
+    pub fn sample(&mut self, route: &'static str, now: Instant) -> (f32, bool) {
+        let Some((previous, start, from)) = self.0 else {
+            self.0 = Some((route, now, 1.));
+            return (1., false);
+        };
+        let t = (now.saturating_duration_since(start).as_secs_f32() / 0.16).min(1.);
+        let current = from + (1. - from) * ease(t);
+        if route != previous {
+            // Rapid navigation never darkens an already transitioning page again.
+            let initial = if t < 1. && from < 1. { current } else { 0.78 };
+            self.0 = Some((route, now, initial));
+            return (initial, initial < 1.);
+        }
+        (current, current < 1.)
+    }
+}
+#[cfg(test)]
+#[test]
+fn route_changes_do_not_flash_or_restart_on_data_updates() {
+    let mut page = PageFade::default();
+    let now = Instant::now();
+    assert_eq!(page.sample("home", now), (1., false));
+    let first = page.sample("ledger", now);
+    assert!(first.1 && first.0 > 0.7);
+    let mid = now + Duration::from_millis(45);
+    let active = page.sample("ledger", mid);
+    assert!(active.0 > first.0);
+    assert_eq!(page.sample("export", mid), active);
+    assert_eq!(
+        page.sample("export", mid + Duration::from_millis(161)),
+        (1., false)
+    );
 }
 
 pub fn modal(
