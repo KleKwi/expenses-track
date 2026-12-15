@@ -19,6 +19,7 @@ fn title_bar(maximized: bool) -> impl IntoElement {
                 .items_center()
                 .px_4()
                 .text_xs()
+                .debug_selector(|| "win-drag".into())
                 .window_control_area(Drag)
                 .child("小账本"),
         );
@@ -49,6 +50,7 @@ fn title_bar(maximized: bool) -> impl IntoElement {
                         theme::LINE
                     }))
                 })
+                .debug_selector(move || id.into())
                 .window_control_area(area)
                 .child(glyph),
         );
@@ -1559,6 +1561,44 @@ mod native_ui {
         cx.run_until_parked();
     }
 
+    #[test]
+    fn caption_regions_stay_above_overlays() {
+        with_window(|_, view, cx| {
+            for (width, height) in [(720., 550.), (1024., 600.), (1440., 900.)] {
+                cx.simulate_resize(gpui::size(px(width), px(height)));
+                cx.run_until_parked();
+                for key in ["ctrl-3", "escape", "ctrl-n"] {
+                    cx.simulate_keystrokes(key);
+                    cx.run_until_parked();
+                    let mut left = px(0.);
+                    for id in ["win-drag", "win-min", "win-max", "win-close"] {
+                        let b = cx.debug_bounds(id).unwrap();
+                        assert_eq!(b.left(), left);
+                        assert_eq!(b.top(), px(0.));
+                        assert_eq!(b.bottom(), px(34.));
+                        if id != "win-drag" {
+                            assert_eq!(b.size.width, px(46.));
+                        }
+                        left = b.right();
+                    }
+                    assert_eq!(left, px(width));
+                    if key == "ctrl-3" {
+                        let panel = cx.debug_bounds("assistant-float").unwrap();
+                        assert!(
+                            panel.top() >= px(34.)
+                                && panel.right() <= px(width)
+                                && panel.bottom() <= px(height),
+                            "{panel:?}"
+                        );
+                    }
+                }
+                assert!(!cx.update(|w, cx| view.update(cx, |s, cx| s.allow_close(w, cx))));
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| assert!(s.draft.as_ref().unwrap().exit_prompt()));
+                click(cx, "discard");
+            }
+        })
+    }
     #[test]
     fn assistant_restores_search_input() {
         with_window(|_, view, cx| {
