@@ -320,7 +320,7 @@ impl Desktop {
                 && owner.upgrade().is_some_and(|o| o.read(cx).draft.is_none());
             let paging = mods.control && matches!(key, "pageup" | "pagedown");
             let search = mods.control && key == "f";
-            let query = !mods.control && key == "f3";
+            let query = key == "f3";
             if (query || search || paging || row_key || delete_key || key == "f9")
                 && !mods.shift
                 && !mods.alt
@@ -339,7 +339,13 @@ impl Desktop {
                     return;
                 }
                 if query {
-                    owner.update(cx, |s, cx| s.apply_filters(cx));
+                    owner.update(cx, |s, cx| {
+                        if mods.control {
+                            s.clear_filters(cx)
+                        } else {
+                            s.apply_filters(cx)
+                        }
+                    });
                     cx.stop_propagation();
                     return;
                 }

@@ -504,6 +504,14 @@ impl Desktop {
         }
         cats
     }
+    fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        if self.worker.is_none() || self.busy {
+            return;
+        }
+        self.filters = Filters::new(cx);
+        self.applied = Filter::default();
+        self.request(None, cx)
+    }
     fn apply_filters(&mut self, cx: &mut Context<Self>) {
         if self.worker.is_none() || self.busy {
             return;
@@ -664,6 +672,7 @@ impl Desktop {
         }
         let mut actions = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .child("商户/备注 Ctrl+F")
@@ -673,9 +682,14 @@ impl Desktop {
                     .debug_selector(|| "keyword".into())
                     .child(f.keyword.clone()),
             );
-        for (i, label) in ["查询 F3", "清空", "上一页 Ctrl+PgUp", "下一页 Ctrl+PgDn"]
-            .into_iter()
-            .enumerate()
+        for (i, label) in [
+            "查询 F3",
+            "清空 Ctrl+F3",
+            "上一页 Ctrl+PgUp",
+            "下一页 Ctrl+PgDn",
+        ]
+        .into_iter()
+        .enumerate()
         {
             let disabled = self.busy
                 || self.worker.is_none()
@@ -699,15 +713,10 @@ impl Desktop {
                                 return;
                             }
                             match i {
-                                0 => return s.apply_filters(cx),
-                                1 => {
-                                    s.filters = Filters::new(cx);
-                                    s.applied = Filter::default()
-                                }
-                                _ => return s.turn_ledger_page(i == 3, cx),
+                                0 => s.apply_filters(cx),
+                                1 => s.clear_filters(cx),
+                                _ => s.turn_ledger_page(i == 3, cx),
                             }
-                            s.filters.menu = None;
-                            s.request(None, cx)
                         }))
                     }),
             );
@@ -2177,7 +2186,12 @@ mod native_ui {
                         assert_eq!((s.rows.len(), s.applied.page), (28, 0))
                     });
                     assert_eq!(cx.debug_bounds("edit-0").unwrap().top(), first.top());
-                    click(cx, "action-1");
+                    cx.simulate_keystrokes("ctrl-f3");
+                    cx.run_until_parked();
+                    view.read_with(cx, |s, _| {
+                        assert!(s.applied == Filter::default());
+                        assert_eq!((s.rows.len(), s.pages), (30, 2));
+                    });
                     assert!(
                         last.bottom() <= px(900.) && last.center().y > first.center().y,
                         "{last:?}"
