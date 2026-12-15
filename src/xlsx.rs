@@ -242,7 +242,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<super::Candidate>, String> {
 pub(super) fn decode_statement(
     bytes: &[u8],
 ) -> Result<(super::StatementFormat, Vec<super::Candidate>), String> {
-    let rows = read_xlsx(bytes)?;
+    let mut rows = read_xlsx(bytes)?;
     if rows[0].fields.first().is_some_and(|s| s == "账本流水-v1") {
         return Ok((super::StatementFormat::Ledger, super::ledger_v1(&rows)?));
     }
@@ -251,7 +251,13 @@ pub(super) fn decode_statement(
         .position(|r| r.fields == WECHAT_HEADER)
         .filter(|&i| wechat_header(&rows[..=i]))
         .ok_or("请使用微信支付原始 XLSX 或账本流水-v1 模板")?;
-    let data = &rows[index + 1..];
+    let data = &mut rows[index + 1..];
+    // XLSX writers can omit blank trailing merchant order numbers and notes.
+    for row in data.iter_mut() {
+        if matches!(row.fields.len(), 9 | 10) {
+            row.fields.resize(WECHAT_HEADER.len(), String::new());
+        }
+    }
     if data.is_empty() {
         return Err("没有交易记录".into());
     }
@@ -428,6 +434,9 @@ pub(crate) mod tests {
         wallet_sheet(&[(amount, kind, status, direction, "000012345678901234567890")])
     }
     pub(crate) fn wallet_sheet(rows: &[(&str, &str, &str, &str, &str)]) -> Vec<u8> {
+        wallet_sheet_widths(rows, &[])
+    }
+    fn wallet_sheet_widths(rows: &[(&str, &str, &str, &str, &str)], widths: &[usize]) -> Vec<u8> {
         fn row(line: usize, values: &[&str], amount: Option<&str>) -> String {
             let mut xml = format!(r#"<row r="{line}">"#);
             for (i, v) in values.iter().enumerate() {
@@ -457,11 +466,29 @@ pub(crate) mod tests {
                 "商户号",
                 "/",
             ];
-            xml.push_str(&row(19 + i, &data, Some(amount)));
+            let width = widths.get(i).copied().unwrap_or(data.len());
+            xml.push_str(&row(19 + i, &data[..width], Some(amount)));
         }
         sheet_package(&xml)
     }
 
+    #[test]
+    fn wechat_sparse_optional_tail() {
+        use super::super::Outcome;
+        let data = wallet_sheet_widths(
+            &[
+                ("12.34", "商户消费", "支付成功", "支出", "001370"),
+                ("2.01", "商户消费退款", "退款成功", "收入", "001371"),
+                ("12.34", "商户消费", "支付成功", "支出", ""),
+            ],
+            &[9, 10, 8],
+        );
+        let rows = decode(&data).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(&rows[0].state,Outcome::Ready(e) if e.fen==1234));
+        assert!(rows[1].manual_only && rows[1].event.is_some());
+        assert!(!matches!(rows[2].state, Outcome::Ready(_)));
+    }
     #[test]
     fn group_receipts_are_opt_in_income() {
         use super::super::Outcome;
