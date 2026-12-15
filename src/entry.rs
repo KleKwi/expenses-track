@@ -127,6 +127,8 @@ pub(super) struct Draft {
     pub(super) assistant_manual: bool,
     original: Option<Row>,
     deleting: bool,
+    discarding: bool,
+    initial_date: Option<(i32, u32, u32)>,
 }
 impl Draft {
     fn directions(&self) -> Vec<(bool, &'static str, &'static str, Option<Special>)> {
@@ -187,6 +189,28 @@ impl Desktop {
             let key = event.keystroke.key.as_str();
             if let Some(o) = owner.upgrade() {
                 let s = o.read(cx);
+                if s.draft.as_ref().is_some_and(|d| d.discarding) {
+                    if key == "escape" {
+                        o.update(cx, |s, cx| s.leave_review(w, cx));
+                    } else if key == "enter" && !s.busy && !s.uncertain {
+                        o.update(cx, |s, cx| s.close_entry(w, cx));
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                if key == "escape" && s.draft.is_some() {
+                    o.update(cx, |s, cx| {
+                        if s.draft.as_ref().unwrap().deleting {
+                            s.leave_review(w, cx);
+                        } else if s.draft.as_mut().unwrap().fields.menu.take().is_some() {
+                            cx.notify()
+                        } else {
+                            s.request_discard(w, cx)
+                        }
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
                 if s.overlays.outgoing.is_some() && s.draft.is_none() {
                     cx.stop_propagation();
                     return;
@@ -647,6 +671,7 @@ impl Desktop {
             return;
         }
         let d = self.draft.as_mut().unwrap();
+        d.discarding = false;
         d.review = None;
         window.focus(&d.amount.focus_handle(cx), cx);
         cx.notify()
@@ -656,13 +681,16 @@ impl Desktop {
             let amount = cx.new(ime_input);
             let restore = window.focused(cx);
             window.focus(&amount.focus_handle(cx), cx);
+            let initial_date = crate::calendar::local_day();
             self.draft = Some(Draft {
+                initial_date,
+                discarding: false,
                 amount,
                 note: cx.new(ime_input),
                 merchant: cx.new(ime_input),
                 clock: cx.new(ime_input),
                 fields: Fields {
-                    date: crate::calendar::local_day(),
+                    date: initial_date,
                     ..Fields::from_catalog(&self.catalog, None)
                 },
                 review_focus: cx.focus_handle(),
@@ -813,6 +841,32 @@ impl Desktop {
         }
         self.overlays.outgoing = Some(draft);
     }
+    fn request_discard(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.uncertain {
+            return;
+        }
+        let Some(d) = self.draft.as_mut() else { return };
+        if d.discarding || d.deleting {
+            return;
+        }
+        let filled = d.original.is_some()
+            || d.ai
+            || d.fields.date != d.initial_date
+            || d.fields.category != 0
+            || d.fields.income
+            || d.fields.special.is_some()
+            || [&d.amount, &d.note, &d.merchant, &d.clock]
+                .iter()
+                .any(|field| !field.read(cx).text().trim().is_empty());
+        if !filled {
+            self.close_entry(w, cx);
+            return;
+        }
+        d.fields.menu = None;
+        d.discarding = true;
+        w.focus(&d.review_focus, cx);
+        cx.notify();
+    }
     fn close_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.as_ref().is_some_and(|d| d.ai) {
             self.assistant.message = "已放弃 AI 草稿，未入账".into();
@@ -896,7 +950,9 @@ impl Desktop {
         );
     }
     pub(super) fn entry_modal(&self, draft: &Draft, cx: &mut Context<Self>) -> Modal {
-        let modal = Modal::new(if draft.deleting {
+        let modal = Modal::new(if draft.discarding {
+            "是否放弃编辑？"
+        } else if draft.deleting {
             "删除账单"
         } else if draft.original.is_some() {
             "编辑账单"
@@ -909,14 +965,26 @@ impl Desktop {
         })
         .id("entry")
         .initial_focus(gpui_widgets::OverlayInitialFocus::Handle(
-            if draft.review.is_some() {
+            if draft.discarding || draft.review.is_some() {
                 draft.review_focus.clone()
             } else {
                 draft.amount.focus_handle(cx)
             },
         ))
         .width(px(460.))
-        .mask_closable(false)
+        .mask_closable(
+            !draft.discarding
+                && !draft.deleting
+                && self.draft.is_some()
+                && !self.busy
+                && !self.uncertain,
+        )
+        .on_close({
+            let owner = cx.weak_entity();
+            move |w, cx| {
+                let _ = owner.update(cx, |s, cx| s.request_discard(w, cx));
+            }
+        })
         .keyboard_closable(false)
         .closable(false);
         use crate::KeyTip;
@@ -938,6 +1006,36 @@ impl Desktop {
                 }))
                 .caption(self.keys.visible && !self.busy, label)
         };
+        if draft.discarding {
+            return modal
+                .child(
+                    div()
+                        .track_focus(&draft.review_focus)
+                        .child("本次未保存的内容将丢失。"),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            button("keep-editing", "继续编辑 Esc", true)
+                                .on_click(cx.listener(|s, _, w, cx| s.leave_review(w, cx)))
+                                .apply(|el| crate::motion::feedback(el, theme::PRIMARY)),
+                        )
+                        .child(
+                            button("confirm-discard", "确认放弃 Enter", false)
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    if !s.busy
+                                        && !s.uncertain
+                                        && s.draft.as_ref().is_some_and(|d| d.discarding)
+                                    {
+                                        s.close_entry(w, cx)
+                                    }
+                                }))
+                                .apply(|el| crate::motion::feedback(el, theme::BG)),
+                        ),
+                );
+        }
         if let Some(summary) = draft.review.clone() {
             return modal
                 .child(
@@ -946,12 +1044,6 @@ impl Desktop {
                         .flex_col()
                         .gap_3()
                         .track_focus(&draft.review_focus)
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
-                            if event.keystroke.key == "escape" {
-                                cx.stop_propagation();
-                                this.leave_review(w, cx);
-                            }
-                        }))
                         .child(summary)
                         .when(!draft.merchant.read(cx).text().is_empty(), |el| {
                             el.child(
@@ -994,7 +1086,7 @@ impl Desktop {
                                     if draft.deleting {
                                         "取消 Esc"
                                     } else {
-                                        "继续编辑 Esc"
+                                        "继续编辑"
                                     }
                                 },
                                 false,
@@ -1127,19 +1219,6 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key != "escape" || this.busy {
-                            return;
-                        }
-                        let Some(d) = this.draft.as_mut() else {
-                            return;
-                        };
-                        if d.fields.menu.take().is_none() {
-                            d.error = Some("尚未保存，点击「放弃草稿」退出，或继续编辑");
-                        }
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
                     .child(direction)
                     .child(if draft.directions().is_empty() {
                         "金额（元）"
@@ -1234,7 +1313,7 @@ impl Desktop {
                     .gap_2()
                     .child(
                         button("discard", "放弃草稿 Esc", false)
-                            .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx)))
+                            .on_click(cx.listener(|this, _, w, cx| this.request_discard(w, cx)))
                             .apply(|el| crate::motion::feedback(el, theme::BG)),
                     )
                     .child(

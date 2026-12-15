@@ -2139,6 +2139,57 @@ mod native_ui {
         });
     }
     #[test]
+    fn escape_note_only_requires_confirmation() {
+        with_window(|worker, view, cx| {
+            click(cx, "new-entry");
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            cx.simulate_input("午饭");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("confirm-discard").is_some());
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+        });
+    }
+    #[test]
+    fn outside_and_discard_share_guard() {
+        with_window(|worker, view, cx| {
+            click(cx, "new-entry");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            let outside = |cx: &mut VisualTestContext| {
+                cx.simulate_click(gpui::point(px(30.), px(100.)), Default::default());
+                cx.run_until_parked();
+            };
+            click(cx, "new-entry");
+            outside(cx);
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            click(cx, "new-entry");
+            cx.simulate_input("17");
+            outside(cx);
+            click(cx, "keep-editing");
+            click(cx, "review");
+            outside(cx);
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            click(cx, "discard");
+            outside(cx);
+            click(cx, "confirm-discard");
+            view.read_with(cx, |s, _| assert!(s.draft.is_none()));
+            assert_eq!(
+                worker.request(None).unwrap().recv().unwrap().unwrap().count,
+                0
+            );
+        });
+    }
+    #[test]
     fn overlay_exit_reverses_and_cannot_save_twice() {
         with_window(|worker, view, cx| {
             let advance = |cx: &mut VisualTestContext, ms| {
@@ -2779,11 +2830,13 @@ mod native_ui {
             assert!(cx.debug_bounds("ai-suggestions").is_none());
             click(cx, "ai-action");
             click(cx, "discard");
+            click(cx, "confirm-discard");
             deliver("午饭20", "午饭20", reply, cx);
             cx.simulate_keystrokes("f2");
             cx.run_until_parked();
             view.read_with(cx, |s, _| assert!(s.draft.is_some()));
             click(cx, "discard");
+            click(cx, "confirm-discard");
             assert_eq!(
                 worker.request(None).unwrap().recv().unwrap().unwrap().count,
                 0
@@ -3805,6 +3858,7 @@ mod native_ui {
             assert!(open(cx));
             cx.run_until_parked();
             click(cx, "discard");
+            click(cx, "confirm-discard");
             view.read_with(cx, |s, _| {
                 assert_eq!(s.assistant.message, "已放弃 AI 草稿，未入账")
             });
@@ -4019,6 +4073,9 @@ mod native_ui {
             cx.run_until_parked();
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
+            assert!(cx.debug_bounds("confirm-discard").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
             cx.update(|w, cx| {
                 assert!(
                     view.read(cx)
@@ -4072,7 +4129,9 @@ mod native_ui {
             cx.simulate_input("12");
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
-            view.read_with(cx, |s, _| assert!(s.draft.as_ref().unwrap().exit_prompt()));
+            assert!(cx.debug_bounds("confirm-discard").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
             assert!(
                 worker
                     .request(None)
@@ -4172,6 +4231,7 @@ mod native_ui {
             assert!(!close(cx));
             cx.run_until_parked();
             click(cx, "discard");
+            click(cx, "confirm-discard");
             assert!(close(cx));
         });
     }
@@ -4190,6 +4250,7 @@ mod native_ui {
             assert!(cx.debug_bounds("done").is_none());
             assert!(rows().is_empty());
             click(cx, "discard");
+            click(cx, "confirm-discard");
             click(cx, "new-entry");
             view.update(cx, |s, cx| {
                 s.draft.as_mut().unwrap().set_test_date();
