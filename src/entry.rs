@@ -1242,6 +1242,8 @@ mod tests {
             .collect(),
         };
         let row = Row {
+            source_label: "非导入",
+            category_net: None,
             special: None,
             id: "row".into(),
             version: 1,

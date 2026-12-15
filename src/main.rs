@@ -906,6 +906,10 @@ impl Desktop {
                 ),
             ))
             .child(field("类型", kind.to_owned()))
+            .child(field("来源", row.source_label.into()))
+            .when_some(row.category_net, |panel, net| {
+                panel.child(field("筛选内同类净支出", yuan(net)))
+            })
             .child(field("分类", row.category.clone()))
             .child(field("备注", row.note.clone()))
     }

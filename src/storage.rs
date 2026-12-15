@@ -253,6 +253,8 @@ impl Special {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
+    pub source_label: &'static str,
+    pub category_net: Option<i128>,
     pub special: Option<Special>,
     pub id: String,
     pub version: i64,
@@ -392,10 +394,30 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         result.page = f.page.min(result.pages() - 1);
         {
             let offset = result.page * PAGE_SIZE;
-            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id,e.merchant,e.occurred_time {base} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
+            let mut q=tx.prepare(&format!("SELECT kind='income',occurred_day,coalesce(name,''),amount_fen,note,e.id,e.version,kind,original_id,e.merchant,e.occurred_time,e.origin,(SELECT ib.statement_format FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id) {base} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"))?;
             result.rows = q
                 .query_map(args, |r| {
+                    let source_label = match r.get::<_, String>(11)?.as_str() {
+                        "manual" => "非导入",
+                        "import" => match r.get::<_, Option<String>>(12)?.as_deref() {
+                            Some("wechat") => "微信支付",
+                            Some("alipay") => "支付宝",
+                            Some("ledger-v1") => "账本流水 V1",
+                            Some("export-v1") => "回导 V1",
+                            Some("export-v2") => "回导 V2",
+                            _ => "文件导入 · 格式未知",
+                        },
+                        _ => "未知",
+                    };
+                    let category_net = match r.get::<_, String>(7)?.as_str() {
+                        "expense" | "refund" => {
+                            result.categories.get(&r.get::<_, String>(2)?).copied()
+                        }
+                        _ => None,
+                    };
                     Ok(Row {
+                        source_label,
+                        category_net,
                         special: match r.get::<_, String>(7)?.as_str() {
                             "refund" => Some(Special::Refund(r.get(8)?)),
                             "transfer" => Some(Special::Transfer),
@@ -733,6 +755,8 @@ mod tests {
         assert_eq!(
             worker.request(None).unwrap().recv().unwrap().unwrap().rows,
             vec![Row {
+                source_label: "非导入",
+                category_net: Some(e.fen.into()),
                 special: None,
                 id: "a".into(),
                 version: 1,
@@ -767,6 +791,8 @@ mod tests {
                     .unwrap()
                     .rows,
                 vec![Row {
+                    source_label: "非导入",
+                    category_net: None,
                     special: None,
                     id: "test-1".into(),
                     version: 1,
@@ -798,6 +824,8 @@ mod tests {
                 .unwrap()
                 .rows,
             vec![Row {
+                source_label: "非导入",
+                category_net: None,
                 special: None,
                 id: "test-1".into(),
                 version: 1,

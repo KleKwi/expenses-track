@@ -544,6 +544,11 @@ mod tests {
                 ..Default::default()
             };
             let m = db.search(&f).unwrap();
+            assert_eq!(
+                m.rows[0].source_label,
+                ["微信支付", "支付宝", "账本流水 V1", "回导 V1", "回导 V2"][i]
+            );
+            assert_eq!(m.rows[0].category_net, Some(m.expense));
             let expected: Vec<i64> = (1..=31).map(|n| 100 * (i as i64 + 1) + n).collect();
             assert_eq!(
                 (m.count, m.rows.len(), m.expense),
