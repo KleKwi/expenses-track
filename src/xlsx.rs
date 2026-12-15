@@ -614,6 +614,25 @@ pub(crate) mod tests {
         }
     }
     #[test]
+    fn sparse_sheet_enforces_exact_row_and_column_limits() {
+        // BL is column 64; a sparse sheet must not bypass limits by having few cells.
+        for (line, column) in [(50000, "BL"), (50001, "BL"), (50000, "BM")] {
+            let book = sheet_package(&format!(
+                r#"<row r="1"><c r="B1"><v>1</v></c></row><row r="{line}"><c r="{column}{line}"><v>42</v></c></row>"#
+            ));
+            let result = read_xlsx(book.as_slice());
+            if line == 50000 && column == "BL" {
+                let rows = result.unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[1].line, 50000);
+                assert_eq!(rows[1].fields.len(), 64);
+                assert_eq!(rows[1].fields[63], "42");
+            } else {
+                assert_eq!(result.err(), Some("工作表超过 50000 行或 64 列"));
+            }
+        }
+    }
+    #[test]
     fn sparse_sheet() {
         let rows =
             read_xlsx(workbook(r#"<c r="C3" t="inlineStr"><is><t>12.30</t></is></c>"#).as_slice())
