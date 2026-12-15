@@ -1,4 +1,5 @@
 use super::{Desktop, Filter};
+use crate::{ApplyMotion as _, theme};
 
 use gpui::{prelude::*, *};
 
@@ -243,7 +244,8 @@ impl Desktop {
                             e.menu = None;
                         }
                         cx.notify()
-                    })),
+                    }))
+                    .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
             )
         }
         let mut panel = panel.child(modes);
@@ -307,7 +309,7 @@ impl Desktop {
             Ok(f) => scope_summary(f),
         };
         panel.child(summary).child("导出所有匹配页，不含已删除流水。CSV 未加密，请妥善保存。回导时选择原文件，核对后合并，不替换整本。")
- .child(div().flex().gap_3().child(self.statement_button("export-back","返回导入 Esc").on_click(cx.listener(|s,_,_,cx|{s.import_page.export=None;s.import_page.message.clear();cx.notify()}))).when_some(filter.ok(),|row,f|row.child(self.statement_button("export-save","选择目录并导出 Ctrl+S").on_click(cx.listener(move|s,_,_,cx|s.choose_export(f.clone(),cx))))))
+ .child(div().flex().gap_3().child(self.statement_button("export-back","返回导入 Esc").on_click(cx.listener(|s,_,_,cx|{s.import_page.export=None;s.import_page.message.clear();cx.notify()})).apply(|el|crate::motion::feedback(el,theme::SELECTED))).when_some(filter.ok(),|row,f|row.child(self.statement_button("export-save","选择目录并导出 Ctrl+S").on_click(cx.listener(move|s,_,_,cx|s.choose_export(f.clone(),cx))).apply(|el|crate::motion::feedback(el,theme::SELECTED)))))
     }
 }
 #[core::prelude::v1::test]

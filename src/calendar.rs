@@ -1,3 +1,4 @@
+use crate::{ApplyMotion as _, motion, theme};
 use gpui::{prelude::*, *};
 use gpui_widgets::Popover;
 use std::rc::Rc;
@@ -101,7 +102,6 @@ pub fn picker(
                 .justify_center()
                 .h(px(30.))
                 .px_1()
-                .hover(|s| s.bg(rgb(crate::theme::LINE)))
                 .child(label)
         };
         let mut header = div().flex().items_center().justify_between();
@@ -119,8 +119,10 @@ pub fn picker(
             let btn = action(key, label.into());
             header = header.child(if (12..120000).contains(&n) {
                 btn.on_click(move |_, w, cx| go(&(n / 12, (n % 12 + 1) as u32), w, cx))
+                    .apply(motion::quiet)
+                    .into_any_element()
             } else {
-                btn.opacity(0.4)
+                btn.opacity(0.4).into_any_element()
             });
         }
         panel = panel.child(header).child(
@@ -148,7 +150,17 @@ pub fn picker(
                         .when(today == date, |s| {
                             s.border_1().border_color(rgb(crate::theme::BRAND))
                         })
-                        .on_click(move |_, w, cx| change(&date, w, cx)),
+                        .on_click(move |_, w, cx| change(&date, w, cx))
+                        .apply(|el| {
+                            motion::feedback(
+                                el,
+                                if value == date {
+                                    theme::SELECTED
+                                } else {
+                                    theme::SURFACE
+                                },
+                            )
+                        }),
                 );
             }
             panel = panel.child(row);
@@ -156,12 +168,18 @@ pub fn picker(
         let mut footer = div().flex().justify_between();
         if today.is_some() {
             let change = select.clone();
-            footer = footer
-                .child(action(60, "今天".into()).on_click(move |_, w, cx| change(&today, w, cx)));
+            footer = footer.child(
+                action(60, "今天".into())
+                    .on_click(move |_, w, cx| change(&today, w, cx))
+                    .apply(motion::quiet),
+            );
         }
         if clear {
-            footer = footer
-                .child(action(61, "清空".into()).on_click(move |_, w, cx| select(&None, w, cx)));
+            footer = footer.child(
+                action(61, "清空".into())
+                    .on_click(move |_, w, cx| select(&None, w, cx))
+                    .apply(motion::quiet),
+            );
         }
         panel = panel.child(footer);
     }

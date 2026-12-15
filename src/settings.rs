@@ -1,3 +1,4 @@
+use crate::ApplyMotion as _;
 use crate::{Desktop, input, theme};
 use expenses_track::{
     ai::Protocol,
@@ -132,7 +133,6 @@ fn button(show: bool, id: &'static str, label: &'static str) -> Stateful<Div> {
         .border_color(rgb(theme::LINE))
         .bg(rgb(theme::NAV))
         .text_color(rgb(theme::INK))
-        .hover(|d| d.bg(rgb(theme::SELECTED)).text_color(rgb(theme::BRAND)))
         .caption(show, label)
 }
 fn settings_card() -> Div {
@@ -286,12 +286,23 @@ impl Desktop {
     pub(super) fn settings_panel(&self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.settings;
         let action = |id: &'static str, label: &'static str| {
-            button(self.hints(), id, label).on_click(cx.listener(move |s, _, _, cx| {
-                if let Err(e) = s.configure(id, cx) {
-                    s.settings.message = e.into()
-                }
-                cx.notify()
-            }))
+            button(self.hints(), id, label)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if let Err(e) = s.configure(id, cx) {
+                        s.settings.message = e.into()
+                    }
+                    cx.notify()
+                }))
+                .apply(|el| {
+                    crate::motion::feedback(
+                        el,
+                        if id == "config-review" {
+                            theme::PRIMARY
+                        } else {
+                            theme::NAV
+                        },
+                    )
+                })
         };
         let row = || div().flex().flex_wrap().items_center().gap_3();
         let actions = || row().justify_end().mt_2();

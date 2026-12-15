@@ -48,14 +48,37 @@ fn ease(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
-/// Bind events to the original div first. Leave background hover/active styling to this helper.
+/// The original element ID scopes this tween, including repeated list rows.
+pub fn feedback(el: Stateful<Div>, base: u32) -> Button {
+    use crate::theme;
+    let (hover, pressed) = match base {
+        theme::PRIMARY => (0x426fef, 0x2448b0),
+        theme::SELECTED => (0x304a78, 0x1b2b4e),
+        _ => (theme::SELECTED, 0x304a78),
+    };
+    button("feedback", el, base, hover, pressed)
+}
+/// Inline actions inherit the row background until hovered.
+pub fn quiet(el: Stateful<Div>) -> Button {
+    let mut b = button("inline", el, 0x557eda, 0x557eda, 0x557eda);
+    b.colors[0].a = 0.;
+    b.colors[1].a = 0.22;
+    b.colors[2].a = 0.4;
+    b
+}
+impl Styled for Button {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        self.el.style()
+    }
+}
+
 pub fn button(
     id: impl Into<ElementId>,
     el: Stateful<Div>,
     normal: u32,
     hover: u32,
     pressed: u32,
-) -> impl IntoElement {
+) -> Button {
     Button {
         key: id.into(),
         el,
@@ -63,7 +86,7 @@ pub fn button(
     }
 }
 
-struct Button {
+pub struct Button {
     key: ElementId,
     el: Stateful<Div>,
     colors: [Rgba; 3],
@@ -98,7 +121,7 @@ impl Tween {
             r: mix(self.from.r, self.target.r),
             g: mix(self.from.g, self.target.g),
             b: mix(self.from.b, self.target.b),
-            a: 1.,
+            a: mix(self.from.a, self.target.a),
         };
         (color, true)
     }

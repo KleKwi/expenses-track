@@ -1,4 +1,5 @@
 use super::{Desktop, KeyTip, theme, yuan as money};
+use crate::ApplyMotion as _;
 use expenses_track::{
     import::{self, Outcome},
     storage::{FilePreview, Preview, Status},
@@ -296,7 +297,8 @@ impl Desktop {
                 .child(
                     div().flex().child(
                         self.statement_button("history-back", "返回批次列表 Esc")
-                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
+                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx)))
+                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                     ),
                 )
                 .child(div().child("批次流水").tip(
@@ -380,23 +382,22 @@ impl Desktop {
                     .gap_3()
                     .child(
                         self.statement_button("history-close", "返回导入 Esc")
-                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
+                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx)))
+                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                     )
                     .when(n > 0, |d| {
                         d.child(
                             self.statement_button("history-prev", "上一页 Ctrl+PgUp")
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| s.history_page(n - 1, cx)),
-                                ),
+                                .on_click(cx.listener(move |s, _, _, cx| s.history_page(n - 1, cx)))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                         )
                     })
                     .child(format!("第 {} 页", n + 1))
                     .when(rows.first().is_some_and(|h| h.has_next_page), |d| {
                         d.child(
                             self.statement_button("history-next", "下一页 Ctrl+PgDn")
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)),
-                                ),
+                                .on_click(cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                         )
                     }),
             )
@@ -434,7 +435,6 @@ impl Desktop {
                             } else {
                                 theme::SURFACE
                             }))
-                            .hover(|style| style.bg(rgb(theme::SELECTED)))
                             .border_t_1()
                             .border_color(rgb(theme::LINE))
                             .px_4()
@@ -449,6 +449,16 @@ impl Desktop {
                                 summary(&h.current)
                             )))
                             .on_click(cx.listener(move |s, _, _, cx| s.show_batch(i, cx)))
+                            .apply(|el| {
+                                crate::motion::feedback(
+                                    el,
+                                    if self.import_page.batch_cursor == Some(i) {
+                                        theme::SELECTED
+                                    } else {
+                                        theme::SURFACE
+                                    },
+                                )
+                            })
                     })),
             )
     }
@@ -693,7 +703,8 @@ impl Desktop {
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.import_page.closing = false;
                                     cx.notify()
-                                })),
+                                }))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                         )
                         .child(
                             self.statement_button("discard-preview", "放弃预览")
@@ -706,7 +717,8 @@ impl Desktop {
                                         };
                                         cx.notify()
                                     }
-                                })),
+                                }))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                         ),
                 );
         }
@@ -730,36 +742,40 @@ impl Desktop {
                             }
                             .into();
                             cx.notify();
-                        })),
+                        }))
+                        .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                 );
         }
         if self.import_page.replacing {
             return panel.child("要更换文件吗？新文件预览成功后，当前勾选和核对结果将丢失。已入账的流水不受影响。")
                 .child(div().flex().gap_3()
-.child(self.statement_button("keep-preview", "继续核对原文件 Esc").on_click(cx.listener(|s, _, _, cx| s.keep_statement(cx))))
+.child(self.statement_button("keep-preview", "继续核对原文件 Esc").on_click(cx.listener(|s, _, _, cx| s.keep_statement(cx))).apply(|el| crate::motion::feedback(el,theme::SELECTED)))
                     .child(self.statement_button("replace-preview", "确认更换文件").on_click(cx.listener(|s, _, _, cx| {
                         if s.import_page.replacing {
                             s.import_page.replacing = false;
                             s.select_file(cx);
                         }
-                    }))));
+                    })).apply(|el| crate::motion::feedback(el,theme::SELECTED))));
         }
         let pick = self
             .statement_button("pick-import", "选择 CSV / XLSX · Ctrl+O")
             .bg(rgb(theme::PRIMARY))
             .text_color(rgb(theme::ON_PRIMARY))
-            .on_click(cx.listener(|s, _, _, cx| s.pick_statement(cx)));
+            .on_click(cx.listener(|s, _, _, cx| s.pick_statement(cx)))
+            .apply(|el| crate::motion::feedback(el, theme::PRIMARY));
         let toolbar = div()
             .flex()
             .flex_wrap()
             .gap_2()
             .child(
                 self.statement_button("export-open", "导出 CSV Ctrl+E")
-                    .on_click(cx.listener(|s, _, _, cx| s.open_export(cx))),
+                    .on_click(cx.listener(|s, _, _, cx| s.open_export(cx)))
+                    .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
             )
             .child(
                 self.statement_button("history-open", "导入历史 Ctrl+H")
-                    .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
+                    .on_click(cx.listener(|s, _, _, cx| s.open_history(cx)))
+                    .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
             );
         let Some(p) = &self.import_page.preview else {
             let card = || {
@@ -946,11 +962,13 @@ impl Desktop {
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.import_page.confirm = false;
                                     cx.notify()
-                                })),
+                                }))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                         )
                         .child(
                             self.statement_button("commit-import", "确认入账 Ctrl+S")
-                                .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx))),
+                                .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx)))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                         ),
                 );
         }
@@ -976,7 +994,8 @@ impl Desktop {
                                     }
                                     cx.notify()
                                 }
-                            })),
+                            }))
+                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                     ),
                 )
             })
@@ -987,7 +1006,8 @@ impl Desktop {
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.import_page.confirm = true;
                                 cx.notify()
-                            })),
+                            }))
+                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                     ),
                 )
             })
@@ -1129,6 +1149,16 @@ impl Desktop {
                                                             cx.notify();
                                                         }
                                                     }))
+                                                    .apply(|el| {
+                                                        crate::motion::feedback(
+                                                            el,
+                                                            if item.selected() == Some(keep) {
+                                                                theme::SELECTED
+                                                            } else {
+                                                                theme::SURFACE
+                                                            },
+                                                        )
+                                                    })
                                             }),
                                     )
                             })

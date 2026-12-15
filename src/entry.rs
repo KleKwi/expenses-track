@@ -1,3 +1,4 @@
+use crate::ApplyMotion as _;
 use crate::{Desktop, input::ime_input, theme};
 use expenses_track::money::Money;
 use gpui::{prelude::*, *};
@@ -988,11 +989,10 @@ impl Desktop {
                                 },
                                 false,
                             )
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.leave_review(window, cx);
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.leave_review(window, cx);
+                            }))
+                            .apply(|el| crate::motion::feedback(el, theme::BG)),
                         )
                         .child(
                             button(
@@ -1018,7 +1018,8 @@ impl Desktop {
                             )
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.finish_entry(w, cx);
-                            })),
+                            }))
+                            .apply(|el| crate::motion::feedback(el, theme::PRIMARY)),
                         ),
                 );
         }
@@ -1046,7 +1047,13 @@ impl Desktop {
                             fields.switch(income);
                             fields.special = event.clone();
                             cx.notify()
-                        })),
+                        }))
+                        .apply(|el| {
+                            crate::motion::feedback(
+                                el,
+                                if selected { theme::PRIMARY } else { theme::BG },
+                            )
+                        }),
                 );
             }
         }
@@ -1217,7 +1224,8 @@ impl Desktop {
                     .gap_2()
                     .child(
                         button("discard", "放弃草稿 Esc", false)
-                            .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.close_entry(w, cx)))
+                            .apply(|el| crate::motion::feedback(el, theme::BG)),
                     )
                     .child(
                         button(
@@ -1231,7 +1239,8 @@ impl Desktop {
                         )
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.review_entry(w, cx);
-                        })),
+                        }))
+                        .apply(|el| crate::motion::feedback(el, theme::PRIMARY)),
                     ),
             )
     }

@@ -1,3 +1,4 @@
+use crate::ApplyMotion as _;
 use crate::composer::TextArea;
 use crate::{Desktop, theme};
 use expenses_track::{
@@ -671,7 +672,8 @@ impl Desktop {
                                     v.assistant.interpret(cx);
                                     cx.notify();
                                 }
-                            })),
+                            }))
+                            .apply(|el| crate::motion::feedback(el, 0x171f2e)),
                         )
                     },
                 )
@@ -688,7 +690,8 @@ impl Desktop {
                         if v.draft.is_none() {
                             v.assistant_details(cx)
                         }
-                    })),
+                    }))
+                    .apply(|el| crate::motion::feedback(el, 0x171f2e)),
                 )
             });
         let send = action("ai-action", label)
@@ -740,7 +743,6 @@ impl Desktop {
                                         .text_color(rgb(0xbcd1ff))
                                         .px_2()
                                         .py_1()
-                                        .hover(|s| s.bg(rgb(theme::SELECTED)))
                                         .child(text)
                                         .on_click(cx.listener(move |s, _, w, cx| {
                                             let input = s.assistant.input.clone();
@@ -751,6 +753,7 @@ impl Desktop {
                                             }
                                             w.focus(&s.assistant_focus(cx), cx);
                                         }))
+                                        .apply(|el| crate::motion::feedback(el, 0x171f2e))
                                 }),
                         ),
                 )
@@ -784,7 +787,8 @@ impl Desktop {
                                     if v.draft.is_none() {
                                         v.manual_from_assistant(w, cx)
                                     }
-                                })),
+                                }))
+                                .apply(|el| crate::motion::feedback(el, 0x171f2e)),
                         )
                     })
                     .child(div().flex_1())

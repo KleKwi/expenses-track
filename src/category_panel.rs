@@ -1,4 +1,5 @@
 use super::*;
+
 use expenses_track::storage::{Catalog, Category, CategoryChange};
 const SIZE: usize = 5;
 pub(crate) struct Editor {
@@ -229,9 +230,20 @@ impl Desktop {
         use crate::KeyTip;
         let row = || div().flex().flex_wrap().items_center().gap_3();
         let action = |id: &'static str, label: &'static str| {
-            button(self.hints(), id, label).on_click(cx.listener(move |s, _, w, cx| {
-                s.category_action(id, w, cx);
-            }))
+            button(self.hints(), id, label)
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.category_action(id, w, cx);
+                }))
+                .apply(|el| {
+                    crate::motion::feedback(
+                        el,
+                        if matches!(id, "cat-add" | "cat-save") {
+                            theme::PRIMARY
+                        } else {
+                            theme::NAV
+                        },
+                    )
+                })
         };
         let panel = settings_card().child(heading(format!("{direction}分类")));
         if let Some(form) = &e.form {
@@ -345,7 +357,8 @@ impl Desktop {
                         )
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.category_row(i, rename, w, cx);
-                        })),
+                        }))
+                        .apply(|el| crate::motion::feedback(el, theme::NAV)),
                     )
                 }
             }

@@ -51,16 +51,22 @@ fn title_bar(maximized: bool) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .hover(move |s| {
-                    s.bg(rgb(if id == "win-close" {
-                        0xc42b36
-                    } else {
-                        theme::LINE
-                    }))
-                })
                 .debug_selector(move || id.into())
                 .window_control_area(area)
-                .child(glyph),
+                .child(glyph)
+                .apply(|el| {
+                    motion::button(
+                        "caption",
+                        el,
+                        theme::NAV,
+                        if id == "win-close" {
+                            0xc42b36
+                        } else {
+                            theme::LINE
+                        },
+                        theme::SELECTED,
+                    )
+                }),
         );
     }
     bar
@@ -627,7 +633,6 @@ impl Desktop {
                             .rounded(px(theme::RADIUS))
                             .p_4()
                             .bg(rgb(theme::SURFACE))
-                            .hover(|s| s.bg(rgb(theme::SELECTED)))
                             .text_color(rgb(0xc2cbdb))
                             .caption(self.hints(), label)
                             .child(
@@ -648,6 +653,7 @@ impl Desktop {
                                     .child(amount),
                             )
                             .on_click(cx.listener(move |s, _, _, cx| s.open_metric(kind, cx)))
+                            .apply(|el| crate::motion::feedback(el, theme::SURFACE))
                     }),
                 )
                 .child(
@@ -1063,6 +1069,13 @@ impl Desktop {
                                 _ => s.turn_ledger_page(i == 3, cx),
                             }
                         }))
+                    })
+                    .apply(|el| {
+                        if disabled {
+                            el.into_any_element()
+                        } else {
+                            motion::feedback(el, theme::SURFACE).into_any_element()
+                        }
                     }),
             );
         }
@@ -1518,7 +1531,6 @@ impl Render for Desktop {
                                                     .px_3()
                                                     .py_1()
                                                     .bg(rgb(theme::BG))
-                                                    .hover(|el| el.bg(rgb(theme::SELECTED)))
                                                     .text_color(rgb(theme::BRAND))
                                                     .child(label)
                                                     .tip(
@@ -1528,6 +1540,9 @@ impl Render for Desktop {
                                                     .on_click(cx.listener(move |s, _, _, cx| {
                                                         s.change_month(i, cx)
                                                     }))
+                                                    .apply(|el| {
+                                                        crate::motion::feedback(el, theme::BG)
+                                                    })
                                             }),
                                     ),
                                 )
@@ -1580,7 +1595,6 @@ impl Render for Desktop {
                                         .id(("ledger-line", index))
                                         .debug_selector(move || format!("ledger-line-{index}"))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(theme::SELECTED)))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if !this.busy && this.draft.is_none() {
                                                 this.selected_row = Some(index);
@@ -1696,11 +1710,10 @@ impl Render for Desktop {
                                                             && self.selected_row == Some(index),
                                                         "Ctrl+F9",
                                                     )
-                                                    .on_click(cx.listener(
-                                                        move |this, _, w, cx| {
-                                                            this.open_refund(&parent, w, cx)
-                                                        },
-                                                    )),
+                                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                                        this.open_refund(&parent, w, cx)
+                                                    }))
+                                                    .apply(motion::quiet),
                                             )
                                         })
                                         .child(
@@ -1724,7 +1737,8 @@ impl Render for Desktop {
                                                 )
                                                 .on_click(cx.listener(move |this, _, w, cx| {
                                                     this.open_row(&edit, false, w, cx)
-                                                })),
+                                                }))
+                                                .apply(motion::quiet),
                                         )
                                         .child(
                                             div()
@@ -1740,8 +1754,19 @@ impl Render for Desktop {
                                                 )
                                                 .on_click(cx.listener(move |this, _, w, cx| {
                                                     this.open_row(&delete, true, w, cx)
-                                                })),
+                                                }))
+                                                .apply(motion::quiet),
                                         )
+                                        .apply(|el| {
+                                            crate::motion::feedback(
+                                                el,
+                                                if selected {
+                                                    theme::SELECTED
+                                                } else {
+                                                    theme::SURFACE
+                                                },
+                                            )
+                                        })
                                 }));
                             panel.tip(self.hints(), "F8 下一笔 · F9 下一笔支出").child(
                                 div()
@@ -1876,12 +1901,12 @@ impl Render for Desktop {
                                                 .cursor_pointer()
                                                 .p_2()
                                                 .rounded_md()
-                                                .hover(|s| s.bg(rgb(theme::SELECTED)))
                                                 .child("−")
                                                 .tip(self.hints(), "Esc")
                                                 .on_click(cx.listener(|s, _, w, cx| {
                                                     s.toggle_assistant(w, cx)
-                                                })),
+                                                }))
+                                                .apply(|el| crate::motion::feedback(el, 0x243961)),
                                         ),
                                 )
                                 .child(self.assistant_panel(cx)),
