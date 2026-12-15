@@ -177,6 +177,38 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
+            if key == "f9" && !mods.shift && !mods.alt && !mods.platform && !mods.function {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page != crate::Page::Ledger
+                    || s.probe
+                    || s.busy
+                    || s.uncertain
+                    || s.draft.is_some()
+                    || s.preview()
+                {
+                    return;
+                }
+                owner.update(cx, |s, cx| {
+                    if mods.control {
+                        if let Some(row) = s.refund_target.and_then(|i| s.rows.get(i)).cloned() {
+                            s.open_refund(&row, w, cx);
+                        }
+                    } else {
+                        let n = s.rows.len();
+                        let start = s.refund_target.map_or(0, |i| i + 1);
+                        s.refund_target = (0..n)
+                            .map(|i| (start + i) % n)
+                            .find(|&i| !s.rows[i].income && s.rows[i].special.is_none());
+                        if let Some(i) = s.refund_target {
+                            s.ledger_scroll.1.scroll_to_item(i);
+                        }
+                        cx.notify();
+                    }
+                });
+                cx.stop_propagation();
+                return;
+            }
             let choice_key = matches!(key, "f6" | "f7" | "f8") && !mods.control;
             if (choice_key || (matches!(key, "r" | "s" | "t" | "up" | "down") && mods.control))
                 && !mods.shift

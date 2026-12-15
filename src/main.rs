@@ -95,6 +95,7 @@ struct Desktop {
     overview: Option<expenses_track::storage::Matches>,
     filters: Filters,
     applied: Filter,
+    refund_target: Option<usize>,
     ledger_scroll: (Filter, ScrollHandle),
     pages: usize,
     worker: Option<std::sync::Arc<Worker>>,
@@ -197,6 +198,7 @@ impl Desktop {
                         if this.ledger_scroll.0 != this.applied {
                             this.ledger_scroll = (this.applied.clone(), ScrollHandle::new());
                         }
+                        this.refund_target = None;
                         this.rows = std::mem::take(&mut result.rows);
                         if saving {
                             this.draft = None;
@@ -780,8 +782,8 @@ impl Render for Desktop {
                     })
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),
-                        |panel| {
-                            panel.child(
+                                |panel| {
+                                    panel.when(self.rows.iter().any(|r|!r.income && r.special.is_none()),|p|p.child("F9 选择本页下一笔支出 · Ctrl+F9 记退款")).child(
                                 div()
                                     .id(("real-entries", self.applied.page))
                                             .track_scroll(&self.ledger_scroll.1)
@@ -790,7 +792,7 @@ impl Render for Desktop {
                                     .overflow_y_scroll()
                                     .children(self.rows.iter().enumerate().map(|(index, e)| {
                                         let edit = e.clone();
-                                        let delete = e.clone();let parent=e.clone();
+                                        let delete = e.clone();let parent=e.clone();let selected=self.refund_target==Some(index);
                                         div()
                                             .flex()
                                             .items_center()
@@ -809,7 +811,7 @@ e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
                                                 e.fen / 100,
                                                 e.fen % 100
                                             ))
-.when(!e.income && e.special.is_none(),|el|el.child(div().id(("refund-row",index)).cursor_pointer().text_color(rgb(theme::BRAND)).child("记退款").on_click(cx.listener(move |this,_,w,cx|this.open_refund(&parent,w,cx)))))
+.when(!e.income && e.special.is_none(),|el|el.child(div().id(("refund-row",index)).cursor_pointer().text_color(rgb(theme::BRAND)).child(if selected {"▶ 记退款 Ctrl+F9"}else{"记退款"}).on_click(cx.listener(move |this,_,w,cx|this.open_refund(&parent,w,cx)))))
 .child(div().id(("edit", index))
                                                     .debug_selector(move || format!("edit-{index}"))
                                                     .cursor_pointer()
@@ -984,6 +986,7 @@ mod native_ui {
                     rows: vec![],
                     filters: Filters::new(cx),
                     applied: Filter::default(),
+                    refund_target: None,
                     ledger_scroll: Default::default(),
                     pages: 1,
                     catalog: Default::default(),
@@ -2131,6 +2134,38 @@ mod native_ui {
         });
     }
     #[test]
+    fn keyboard_linked_refund() {
+        with_window(|worker, view, cx| {
+            cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
+            click(cx, "nav-1");
+            for amount in ["10", "20"] {
+                cx.simulate_keystrokes("ctrl-n");
+                cx.run_until_parked();
+                cx.simulate_input(amount);
+                cx.simulate_keystrokes("ctrl-t ctrl-r");
+                cx.run_until_parked();
+                cx.simulate_keystrokes("ctrl-s");
+                cx.run_until_parked();
+            }
+            let parent = view.read_with(cx, |s, _| s.rows[1].clone());
+            cx.simulate_keystrokes("f9 f9 ctrl-f9");
+            cx.run_until_parked();
+            cx.simulate_input("3");
+            cx.simulate_keystrokes("f6 f8 ctrl-t ctrl-r");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-s");
+            cx.run_until_parked();
+            let rows = worker.request(None).unwrap().recv().unwrap().unwrap().rows;
+            assert_eq!(rows.len(), 3);
+            let refund = rows.iter().find(|r| r.special.is_some()).unwrap();
+            assert_eq!(refund.category, parent.category);
+            assert_eq!(
+                refund.special,
+                Some(expenses_track::storage::Special::Refund(Some(parent.id)))
+            );
+        });
+    }
+    #[test]
     fn keyboard_direction_saves_selected_type() {
         use expenses_track::storage::Special;
         for (keys, income, special) in [
@@ -2458,7 +2493,7 @@ fn main() {
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
                         worker,
-                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
+                        month:0,overview:None,rows: vec![],filters:Filters::new(cx),applied:Filter::default(),refund_target:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,
                         uncertain: false,
                         status: if probe {
