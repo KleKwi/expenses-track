@@ -767,10 +767,11 @@ impl Render for Desktop {
                 div()
                     .id(("nav", index))
                     .debug_selector(move || format!("nav-{index}"))
-                    .px_4()
-                    .h(px(44.))
+                    .px(px(if compact { 6. } else { 16. }))
+                    .h(px(if compact { 50. } else { 44. }))
                     .flex()
                     .items_center()
+                    .when(compact, |el| el.flex_col().justify_center())
                     .rounded(px(theme::RADIUS))
                     .cursor_pointer()
                     .bg(rgb(if active {
@@ -781,10 +782,20 @@ impl Render for Desktop {
                     .text_color(rgb(if active { theme::BRAND } else { theme::MUTED }))
                     .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(page, cx)))
-                    .child(page.title())
+                    .child(
+                        div()
+                            .debug_selector(move || format!("nav-title-{index}"))
+                            .whitespace_nowrap()
+                            .child(page.title()),
+                    )
                     .when(!self.preview(), |el| {
-                        el.justify_between()
-                            .child(div().text_sm().child(format!("Ctrl+{}", index + 1)))
+                        el.when(!compact, |el| el.justify_between()).child(
+                            div()
+                                .debug_selector(move || format!("nav-key-{index}"))
+                                .text_sm()
+                                .whitespace_nowrap()
+                                .child(format!("Ctrl+{}", index + 1)),
+                        )
                     }),
             );
         }
@@ -2152,6 +2163,21 @@ mod native_ui {
                 let height = if width == 1024. { 550. } else { 900. };
                 cx.simulate_resize(gpui::size(px(width), px(height)));
                 cx.run_until_parked();
+                let nav = cx.debug_bounds("nav-3").unwrap();
+                let title = cx.debug_bounds("nav-title-3").unwrap();
+                let hint = cx.debug_bounds("nav-key-3").unwrap();
+                assert!(
+                    hint.right() <= nav.right()
+                        && title.left() >= nav.left()
+                        && hint.bottom() <= nav.bottom()
+                        && title.top() >= nav.top(),
+                    "{width}: {nav:?} {title:?} {hint:?}"
+                );
+                if width < 960. {
+                    assert!(title.bottom() <= hint.top());
+                } else {
+                    assert!(title.right() < hint.left());
+                }
                 for id in ["action-3", "delete-0"] {
                     let b = cx.debug_bounds(id).unwrap();
                     assert!(
