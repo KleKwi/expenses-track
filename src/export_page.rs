@@ -9,6 +9,7 @@ pub(super) struct Export {
     dates: [Option<(i32, u32, u32)>; 2],
     months: [Option<(i32, u32)>; 2],
     menu: Option<usize>,
+    boundary: usize,
     mode: usize,
 }
 fn scope_summary(f: &Filter) -> String {
@@ -114,6 +115,23 @@ impl Desktop {
             "f6" => e.mode = 0,
             "f7" => e.mode = 1,
             "f8" => e.mode = 2,
+            "f9" | "f10" if e.mode == 2 => e.boundary = usize::from(key == "f10"),
+            "t" | "up" | "down" | "backspace" if e.mode == 2 => {
+                let i = e.boundary;
+                let date = match key {
+                    "backspace" => None,
+                    "t" => crate::calendar::local_day(),
+                    _ => e.dates[i]
+                        .or_else(crate::calendar::local_day)
+                        .map(|date| crate::calendar::adjacent(date, key == "down")),
+                };
+                if date.is_none() && key != "backspace" {
+                    self.import_page.message = "无法读取本地日期，请手动选择".into();
+                } else {
+                    e.dates[i] = date;
+                    e.months[i] = date.map(|(y, m, _)| (y, m));
+                }
+            }
             "s" => {
                 if let Ok(f) = e.filter(&self.applied) {
                     self.choose_export(f, cx);
@@ -225,6 +243,7 @@ impl Desktop {
                     }),
                     cx.listener(move |s, d: &Option<(i32, u32, u32)>, _, cx| {
                         if let Some(e) = &mut s.import_page.export {
+                            e.boundary = i;
                             e.dates[i] = *d;
                             e.menu = None
                         }
@@ -245,7 +264,7 @@ impl Desktop {
                     .child(if i == 0 { "从" } else { "至" })
                     .child(div().w(px(170.)).child(picker));
             }
-            panel = panel.child(dates)
+            panel = panel.child(dates).child(format!("调整{} · F9 开始 / F10 结束 · Ctrl+T 今天 · Ctrl+↑↓ 前后一天 · Ctrl+Backspace 清空",if e.boundary==0{"开始日期"}else{"结束日期"}))
         }
         let filter = e.filter(&self.applied);
         let summary = match &filter {

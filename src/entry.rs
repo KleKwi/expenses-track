@@ -268,8 +268,9 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
-                && ((mods.control && matches!(key, "e" | "s"))
-                    || (!mods.control && matches!(key, "escape" | "f6" | "f7" | "f8")))
+                && ((mods.control && matches!(key, "e" | "s" | "t" | "up" | "down" | "backspace"))
+                    || (!mods.control
+                        && matches!(key, "escape" | "f6" | "f7" | "f8" | "f9" | "f10")))
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);
