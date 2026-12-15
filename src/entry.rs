@@ -991,15 +991,22 @@ impl Desktop {
             }
         } else {
             for (income, id, label, event) in directions {
+                let selected = f.income == income && f.special == event;
                 direction = direction.child(
-                    button(id, label, f.income == income && f.special == event).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    button(id, label, selected)
+                        .role(Role::Button)
+                        .aria_label(if selected {
+                            format!("{label}，已选中")
+                        } else {
+                            label.to_owned()
+                        })
+                        .when(selected, |el| el.underline())
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             let fields = &mut this.draft.as_mut().unwrap().fields;
                             fields.switch(income);
                             fields.special = event.clone();
                             cx.notify()
-                        }),
-                    ),
+                        })),
                 );
             }
         }
