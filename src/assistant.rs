@@ -571,6 +571,15 @@ impl Desktop {
     }
     pub(super) fn assistant_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.assistant;
+        let action = |id: &'static str, text: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(gpui::Role::Button)
+                .aria_label(text)
+                .cursor_pointer()
+                .child(text)
+        };
         let destination = a
             .active
             .as_ref()
@@ -600,15 +609,10 @@ impl Desktop {
             )
             .child("记账和问题解析仅发送本次输入、本地日期、分类名称（问答含停用支出分类）及解析说明。确认保存前不写入账本。")
             .child(
-                div()
-                    .id("ai-action")
-                    .debug_selector(|| "ai-action".into())
-                    .cursor_pointer()
-                    .bg(rgb(theme::BRAND))
+                action("ai-action", label).bg(rgb(theme::BRAND))
                     .text_color(rgb(0xffffff))
                     .p_3()
                     .rounded_md()
-                    .child(label)
                     .on_click(cx.listener(|v, _, w, cx| {
                         if v.assistant.running.is_some() {
                             v.cancel_assistant_wait(cx);
@@ -623,11 +627,7 @@ impl Desktop {
             )
             .when(a.running.is_none() && a.ready.is_none(), |p| {
                 p.child(
-                    div()
-                        .id("ai-ask")
-                        .debug_selector(|| "ai-ask".into())
-                        .cursor_pointer()
-                        .child("授权发送问题并在本地查支出")
+                    action("ai-ask", "授权发送问题并在本地查支出")
                         .on_click(cx.listener(|v, _, _, cx| {
                             if !v.busy {
                                 v.assistant.ask(v.catalog.clone(),v.worker.clone(), cx);
@@ -637,9 +637,7 @@ impl Desktop {
                 )
             })
             .when(a.running.is_none() && a.ready.is_none() && a.answer.is_none(), |p| {
-                p.child(div().id("ai-manual").debug_selector(||"ai-manual".into())
-                    .cursor_pointer().text_color(rgb(theme::BRAND))
-.child("转手动记账 F3 · 保留原输入，不发送请求")
+                p.child(action("ai-manual", "转手动记账 F3 · 保留原输入，不发送请求").text_color(rgb(theme::BRAND))
 .on_click(cx.listener(|v,_,w,cx|v.manual_from_assistant(w,cx))))
             })
             .when_some(a.answer.as_ref(), |p, answer| {
@@ -657,13 +655,9 @@ impl Desktop {
                                 .map(|s| div().flex_none().child(s.clone())),
                         ),
                 )
-                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(div().id("ai-interpret").debug_selector(||"ai-interpret".into()).cursor_pointer().child("单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy{v.assistant.interpret(cx);cx.notify();}}))))
+                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(action("ai-interpret", "单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy{v.assistant.interpret(cx);cx.notify();}}))))
                 .child(
-                    div()
-                        .id("ai-details")
-                        .debug_selector(|| "ai-details".into())
-                        .cursor_pointer()
-                        .child(if answer.stale {
+                    action("ai-details", if answer.stale {
                             "重新计算（仅本地） F5"
                         } else {
                             "查看账单明细 F5"
