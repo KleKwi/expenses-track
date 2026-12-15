@@ -429,10 +429,16 @@ impl Desktop {
                             .id(("batch", i))
                             .debug_selector(move || format!("batch-{i}"))
                             .cursor_pointer()
-                            .bg(rgb(theme::SURFACE))
-                            .mb_2()
-                            .p_3()
-                            .rounded_md()
+                            .bg(rgb(if self.import_page.batch_cursor == Some(i) {
+                                theme::SELECTED
+                            } else {
+                                theme::SURFACE
+                            }))
+                            .hover(|style| style.bg(rgb(theme::SELECTED)))
+                            .border_t_1()
+                            .border_color(rgb(theme::LINE))
+                            .px_4()
+                            .py_3()
                             .child(format!(
                                 "{marker}{} · {} · 跳过 {} 行 · 查看明细 ›",
                                 h.created_utc, h.id, h.skipped
@@ -756,56 +762,114 @@ impl Desktop {
                     .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
             );
         let Some(p) = &self.import_page.preview else {
-            let sources = [
-                ("支付宝", "CSV"),
-                ("微信支付", "XLSX"),
-                ("账本流水", "CSV / XLSX"),
-            ];
-            return panel
+            let card = || {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p(px(24.))
+                    .rounded(px(theme::RADIUS))
+                    .border_1()
+                    .border_color(rgb(theme::LINE))
+                    .bg(rgb(theme::SURFACE))
+            };
+            let upload = card()
+                .flex_1()
+                .min_w(px(360.))
                 .child(
                     div()
-                        .id("statement-start")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child("导入账单")
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
-                                .p_5()
-                                .rounded(px(theme::RADIUS))
-                                .border_1()
-                                .border_color(rgb(theme::LINE))
-                                .bg(rgb(theme::SURFACE))
-                                .child(div().text_xl().child("导入账单"))
-                                .child(div().text_sm().text_color(rgb(theme::MUTED)).child(
-                                    "文件仅在本机解析。先预览并核对重复项，确认后才会写入账本。",
-                                ))
-                                .child(div().flex().flex_wrap().gap_2().children(
-                                    sources.into_iter().map(|(name, format)| {
-                                        div()
-                                            .flex()
-                                            .flex_1()
-                                            .min_w(px(130.))
-                                            .flex_col()
-                                            .gap_1()
-                                            .rounded_lg()
-                                            .bg(rgb(theme::BG))
-                                            .p_3()
-                                            .child(name)
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(rgb(theme::BRAND))
-                                                    .child(format),
-                                            )
-                                    }),
-                                ))
-                                .child(div().flex().child(pick)),
+                                .text_sm()
+                                .text_color(rgb(theme::BRAND))
+                                .child("01  选择文件  /  02  核对  /  03  完成"),
                         ),
                 )
-                .child(toolbar);
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .min_h(px(255.))
+                        .p_4()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgb(theme::PRIMARY))
+                        .bg(rgb(theme::NAV))
+                        .child(div().text_3xl().text_color(rgb(theme::BRAND)).child("↑"))
+                        .child(div().text_size(px(19.)).child("选择一份账单开始核对"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child("文件仅在本机解析，确认后才会写入账本。"),
+                        )
+                        .child(div().mt_2().flex().child(pick)),
+                );
+            let formats = card()
+                .w(px(320.))
+                .max_w_full()
+                .child("支持的账单格式")
+                .children(
+                    [
+                        ("微信支付", "XLSX"),
+                        ("支付宝", "CSV"),
+                        ("账本流水", "CSV / XLSX"),
+                    ]
+                    .into_iter()
+                    .map(|(name, format)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(rgb(theme::LINE))
+                            .child(name)
+                            .child(div().text_sm().text_color(rgb(theme::BRAND)).child(format))
+                    }),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child("预览时请核对重复项，再确认需要入账的流水。"),
+                );
+            return panel.child(
+                div()
+                    .id("statement-start")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(18.))
+                            .child(upload)
+                            .child(formats),
+                    )
+                    .child(
+                        card().mt(px(18.)).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .justify_between()
+                                .gap_3()
+                                .child("历史批次与账单导出")
+                                .child(toolbar),
+                        ),
+                    ),
+            );
         };
         let panel = panel.child(toolbar.child(pick));
         let t = p.totals();
@@ -833,7 +897,9 @@ impl Desktop {
                             .debug_selector(move || format!("import-stat-{index}"))
                             .flex_1()
                             .min_w(px(102f32.max(24. + value.chars().count() as f32 * 10.)))
-                            .rounded_lg()
+                            .rounded(px(theme::RADIUS))
+                            .border_1()
+                            .border_color(rgb(theme::LINE))
                             .bg(rgb(theme::SURFACE))
                             .px_3()
                             .py_1()
