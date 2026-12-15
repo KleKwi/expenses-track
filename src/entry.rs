@@ -177,6 +177,23 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
+            if mods.control
+                && !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+                && matches!(key, "1" | "2" | "3" | "4" | "5")
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.preview() || s.uncertain || s.busy || s.draft.is_some() {
+                    return;
+                }
+                let page = crate::Page::ALL[(key.as_bytes()[0] - b'1') as usize];
+                owner.update(cx, |s, cx| s.navigate(page, cx));
+                cx.stop_propagation();
+                return;
+            }
             if key == "f9" && !mods.shift && !mods.alt && !mods.platform && !mods.function {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);

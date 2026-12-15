@@ -111,6 +111,16 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.busy || self.draft.is_some() {
+            return;
+        }
+        self.switch_page(page);
+        if !self.preview() && matches!(page, Page::Overview | Page::Ledger) {
+            self.request(None, cx);
+        }
+        cx.notify();
+    }
     fn switch_page(&mut self, page: Page) {
         if self.page != page {
             self.assistant.cancel();
@@ -711,17 +721,12 @@ impl Render for Desktop {
                     }))
                     .text_color(rgb(if active { theme::BRAND } else { theme::MUTED }))
                     .hover(|s| s.bg(rgb(theme::SELECTED)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.busy {
-                            return;
-                        }
-                        this.switch_page(page);
-                        if !this.preview() && matches!(page, Page::Overview | Page::Ledger) {
-                            this.request(None, cx);
-                        }
-                        cx.notify();
-                    }))
-                    .child(page.title()),
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(page, cx)))
+                    .child(page.title())
+                    .when(!self.preview(), |el| {
+                        el.justify_between()
+                            .child(div().text_sm().child(format!("Ctrl+{}", index + 1)))
+                    }),
             );
         }
         div()
@@ -2130,6 +2135,23 @@ mod native_ui {
                 assert_eq!(r.note, "麦当劳");
                 assert_eq!(r.category, "餐饮");
                 assert_eq!(r.day, "2026-12-12");
+            });
+        });
+    }
+    #[test]
+    fn keyboard_pages_respect_open_draft() {
+        with_window(|_, view, cx| {
+            for i in [1, 2, 3, 4, 0] {
+                cx.simulate_keystrokes(&format!("ctrl-{}", i + 1));
+                cx.run_until_parked();
+                view.read_with(cx, |s, _| assert!(s.page == Page::ALL[i]));
+            }
+            cx.simulate_keystrokes("ctrl-n");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-2");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert!(s.page == Page::Overview && s.draft.is_some())
             });
         });
     }
