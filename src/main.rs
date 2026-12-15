@@ -754,9 +754,12 @@ impl Render for Desktop {
                     .bg(rgb(theme::BRAND))
                     .text_color(rgb(theme::SURFACE))
                     .p_3()
-                    .role(gpui::Role::Button)
-                    .aria_label("记一笔")
-                    .aria_keyshortcuts("Control+N")
+                    .when(self.draft.is_none(), |button| {
+                        button
+                            .role(gpui::Role::Button)
+                            .aria_label("记一笔")
+                            .aria_keyshortcuts("Control+N")
+                    })
                     .child(if compact {
                         "＋ 记一笔"
                     } else {
@@ -769,14 +772,17 @@ impl Render for Desktop {
             nav = nav.child(
                 div()
                     .id(("nav", index))
-                    .role(gpui::Role::Button)
-                    .aria_label(if active {
-                        format!("{}，当前页", page.title())
-                    } else {
-                        page.title().to_owned()
-                    })
-                    .when(!self.preview(), |el| {
-                        el.aria_keyshortcuts(format!("Control+{}", index + 1))
+                    .when(self.draft.is_none(), |button| {
+                        button
+                            .role(gpui::Role::Button)
+                            .aria_label(if active {
+                                format!("{}，当前页", page.title())
+                            } else {
+                                page.title().to_owned()
+                            })
+                            .when(!self.preview(), |el| {
+                                el.aria_keyshortcuts(format!("Control+{}", index + 1))
+                            })
                     })
                     .debug_selector(move || format!("nav-{index}"))
                     .px(px(if compact { 6. } else { 16. }))
