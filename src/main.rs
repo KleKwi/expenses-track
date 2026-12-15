@@ -84,12 +84,35 @@ mod summary_tests {
 }
 fn yuan(fen: i128) -> String {
     let n = fen.unsigned_abs();
+    let mut whole = (n / 100).to_string();
+    for i in (1..whole.len()).rev().skip(2).step_by(3) {
+        whole.insert(i, ',');
+    }
     format!(
         "{}¥{}.{:02}",
         if fen < 0 { "−" } else { "" },
-        n / 100,
+        whole,
         n % 100
     )
+}
+#[cfg(test)]
+mod currency_tests {
+    use super::yuan;
+    #[test]
+    fn grouped_yuan_preserves_cents() {
+        for (fen, expected) in [
+            (0, "¥0.00"),
+            (99999, "¥999.99"),
+            (100000, "¥1,000.00"),
+            (-2500002345, "−¥25,000,023.45"),
+            (
+                i128::MIN,
+                "−¥1,701,411,834,604,692,317,316,873,037,158,841,057.28",
+            ),
+        ] {
+            assert_eq!(yuan(fen), expected);
+        }
+    }
 }
 mod entry;
 mod export_page;
@@ -587,9 +610,9 @@ impl Desktop {
         panel = panel.child(
             div().flex().flex_wrap().gap_4().children(
                 [
-                    ("收入  F6", m.income, 2),
-                    ("净支出  F7", m.expense, 1),
-                    ("结余  F8", m.income - m.expense, 0),
+                    ("本月结余  F8", m.income - m.expense, 0),
+                    ("本月收入  F6", m.income, 2),
+                    ("本月净支出  F7", m.expense, 1),
                 ]
                 .into_iter()
                 .map(|(label, v, kind)| {
@@ -609,6 +632,12 @@ impl Desktop {
                         .child(
                             div()
                                 .debug_selector(move || format!("total-{kind}"))
+                                .text_color(rgb(match kind {
+                                    2 => 0x4dd0b8,
+                                    1 => 0xffa479,
+                                    _ => theme::INK,
+                                }))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_xl()
                                 .whitespace_nowrap()
                                 .child(amount),
@@ -1345,15 +1374,25 @@ impl Render for Desktop {
                                         .child(div().flex_1().min_w_0().truncate().child(
                                             transaction_summary(e.merchant.as_deref(), &e.note),
                                         ))
-                                        .child(format!(
-                                            "{} ¥{}.{:02}",
-                                            e.special
-                                                .as_ref()
-                                                .map_or(if e.income { "+" } else { "−" }, |s| s
-                                                    .label()),
-                                            e.fen / 100,
-                                            e.fen % 100
-                                        ))
+                                        .child(
+                                            div()
+                                                .whitespace_nowrap()
+                                                .text_color(rgb(if e.special.is_some() {
+                                                    theme::BRAND
+                                                } else if e.income {
+                                                    0x4dd0b8
+                                                } else {
+                                                    0xffa479
+                                                }))
+                                                .child(format!(
+                                                    "{}{}",
+                                                    e.special.as_ref().map_or(
+                                                        if e.income { "+" } else { "−" },
+                                                        |s| s.label()
+                                                    ),
+                                                    yuan(e.fen as i128)
+                                                )),
+                                        )
                                         .when(!e.income && e.special.is_none(), |el| {
                                             el.child(
                                                 div()
