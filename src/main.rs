@@ -1800,8 +1800,9 @@ mod native_ui {
                 m.expense = 99_999_999_999_999_999;
                 cx.notify();
             });
-            for width in [720., 772., 960., 1440.] {
-                cx.simulate_resize(gpui::size(px(width), px(900.)));
+            for width in [1024., 720., 772., 960., 1440.] {
+                let height = if width == 1024. { 550. } else { 900. };
+                cx.simulate_resize(gpui::size(px(width), px(height)));
                 cx.run_until_parked();
                 for (metric, label) in [
                     ("metric-0", "total-0"),
@@ -1811,7 +1812,8 @@ mod native_ui {
                     let card = cx.debug_bounds(metric).unwrap();
                     let total = cx.debug_bounds(label).unwrap();
                     assert!(
-                        card.right() <= px(width)
+                        card.bottom() <= px(height)
+                            && card.right() <= px(width)
                             && total.right() <= card.right()
                             && total.bottom() <= card.bottom(),
                         "{width} {card:?} {total:?}"
@@ -2028,13 +2030,14 @@ mod native_ui {
                     )
                 });
             }
-            for width in [772., 720., 1100.] {
-                cx.simulate_resize(gpui::size(px(width), px(900.)));
+            for width in [1024., 772., 720., 1100.] {
+                let height = if width == 1024. { 550. } else { 900. };
+                cx.simulate_resize(gpui::size(px(width), px(height)));
                 cx.run_until_parked();
                 for id in ["action-3", "delete-0"] {
                     let b = cx.debug_bounds(id).unwrap();
                     assert!(
-                        b.right() <= px(width) && b.bottom() <= px(900.),
+                        b.right() <= px(width) && b.bottom() <= px(height),
                         "{id} at {width}: {b:?}"
                     );
                 }
@@ -2455,6 +2458,17 @@ mod native_ui {
             cx.run_until_parked();
             let rows = || worker.request(None).unwrap().recv().unwrap().unwrap().rows;
             click(cx, "new-entry");
+            for (width, height) in [(1024., 550.), (720., 720.)] {
+                cx.simulate_resize(gpui::size(px(width), px(height)));
+                cx.run_until_parked();
+                for id in ["review", "discard"] {
+                    let b = cx.debug_bounds(id).unwrap();
+                    assert!(
+                        b.right() <= px(width) && b.bottom() <= px(height),
+                        "{id}: {b:?}"
+                    );
+                }
+            }
             view.update(cx, |s, cx| {
                 s.draft.as_mut().unwrap().set_test_date();
                 cx.notify()
