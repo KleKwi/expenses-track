@@ -234,7 +234,7 @@ impl Desktop {
                         this.selected_row = None;
                         this.rows = std::mem::take(&mut result.rows);
                         if saving {
-                            this.draft = None;
+                            this.finish_saved_draft();
                             this.page = Page::Ledger;
                         }
                         let prefix = if deleting {
@@ -272,7 +272,7 @@ impl Desktop {
                         this.status = "保存失败，请检查日期、分类和磁盘空间后重试".into();
                     }
                     Ok(Err(Failure::Refresh)) if saving => {
-                        this.draft = None;
+                        this.finish_saved_draft();
                         this.uncertain = false;
                         this.rows.clear();
                         this.page = Page::Ledger;
@@ -2144,6 +2144,9 @@ mod native_ui {
             assert_eq!(saved.count, 1);
             assert_eq!(saved.rows[0].fen, 3550);
             assert_eq!(saved.rows[0].note, "午餐");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.assistant.message, "AI 草稿已保存，请勿重复记账")
+            });
         });
     }
     #[test]
@@ -2156,6 +2159,9 @@ mod native_ui {
             assert!(open(cx));
             cx.run_until_parked();
             click(cx, "discard");
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.assistant.message, "已放弃 AI 草稿，未入账")
+            });
             assert!(open(cx));
             cx.run_until_parked();
             e.fen = 999;

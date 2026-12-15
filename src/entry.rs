@@ -547,7 +547,15 @@ impl Desktop {
         }
         cx.notify();
     }
+    pub(super) fn finish_saved_draft(&mut self) {
+        if self.draft.take().is_some_and(|d| d.ai) {
+            self.assistant.message = "AI 草稿已保存，请勿重复记账".into();
+        }
+    }
     fn close_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft.as_ref().is_some_and(|d| d.ai) {
+            self.assistant.message = "已放弃 AI 草稿，未入账".into();
+        }
         if let Some(handle) = self.draft.take().and_then(|d| d.restore) {
             window.focus(&handle, cx)
         } else {
