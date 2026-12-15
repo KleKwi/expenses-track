@@ -268,6 +268,11 @@ impl std::ops::Deref for Row {
 }
 #[derive(Clone)]
 pub enum Change {
+    Bulk {
+        revision: i64,
+        ids: Vec<String>,
+        category_id: Option<String>,
+    },
     Create(String, Entry),
     CreateSpecial(String, Entry, Special),
     Replace(Row, Entry),
@@ -282,7 +287,62 @@ impl Ledger {
                 .map_err(write_failure),
             Change::Replace(row, e) => self.modify(&row, Some(&e)),
             Change::Delete(row) => self.modify(&row, None),
+            Change::Bulk {
+                revision,
+                ids,
+                category_id,
+            } => self.bulk(revision, ids, category_id),
         }
+    }
+    fn bulk(
+        &mut self,
+        revision: i64,
+        ids: Vec<String>,
+        category: Option<String>,
+    ) -> std::result::Result<(), Failure> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(write_failure)?;
+        if ids.is_empty()
+            || tx
+                .query_row("SELECT revision FROM ledger_meta", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(write_failure)?
+                != revision
+        {
+            return Err(Failure::Conflict);
+        }
+        tx.execute_batch("CREATE TEMP TABLE picked(id TEXT PRIMARY KEY)")
+            .map_err(write_failure)?;
+        {
+            let mut add=tx.prepare("INSERT OR IGNORE INTO picked SELECT id FROM entries WHERE id=?1 AND deleted_at IS NULL").map_err(write_failure)?;
+            for id in &ids {
+                if add.execute([id]).map_err(write_failure)? != 1 {
+                    return Err(Failure::Conflict);
+                }
+            }
+        }
+        if let Some(cat) = category.as_ref() {
+            let valid:i64=tx.query_row("SELECT count(*) FROM entries e JOIN categories c ON c.direction=e.category_direction WHERE e.id IN picked AND c.active=1 AND c.id=?1 AND e.kind<>'transfer'",[cat],|r|r.get(0)).map_err(write_failure)?;
+            if valid != ids.len() as i64 {
+                return Err(Failure::Write);
+            }
+        }
+        // Stage only selected refunds inside this transaction. Restoring them rechecks the parent and cumulative limit.
+        tx.execute("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP WHERE id IN picked AND original_id IS NOT NULL",[]).map_err(write_failure)?;
+        let changed = if let Some(cat) = category {
+            tx.execute("UPDATE entries SET category_id=?1,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id IN picked AND original_id IS NULL",[&cat]).map_err(write_failure)? + tx.execute("UPDATE entries SET category_id=?1,deleted_at=NULL,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id IN picked AND original_id IS NOT NULL",[&cat]).map_err(write_failure)?
+        } else {
+            tx.execute("UPDATE entries SET deleted_at=CURRENT_TIMESTAMP,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id IN picked",[]).map_err(write_failure)?
+        };
+        if changed != ids.len() {
+            return Err(Failure::Conflict);
+        }
+        tx.execute_batch("DROP TABLE temp.picked; UPDATE ledger_meta SET revision=revision+1")
+            .map_err(write_failure)?;
+        tx.commit().map_err(write_failure)
     }
     fn modify(
         &mut self,
@@ -380,10 +440,17 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         ];
         {
             let mut totals = tx.prepare(&format!(
-                "SELECT kind,amount_fen,coalesce(name,''),occurred_day,e.origin,(SELECT ib.statement_format FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id) {base}"
+                "SELECT kind,amount_fen,coalesce(name,''),occurred_day,e.origin,(SELECT ib.statement_format FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id),e.id {base}"
             ))?;
             let mut cursor = totals.query(args)?;
             while let Some(row) = cursor.next()? {
+                if f.month_offset.is_none() && result.range.is_none() {
+                    let kind = row.get::<_, String>(0)?;
+                    result.targets.insert(
+                        row.get(6)?,
+                        (kind != "transfer").then_some(kind == "income"),
+                    );
+                }
                 let label = match row.get::<_, String>(4)?.as_str() {
                     "manual" => "非导入",
                     "import" => match row.get::<_, Option<String>>(5)?.as_deref() {
@@ -505,6 +572,8 @@ pub struct Filter {
 }
 #[derive(Default, Debug)]
 pub struct Matches {
+    /// All matching IDs at this revision, not just the visible page.
+    pub targets: std::collections::BTreeMap<String, Option<bool>>,
     pub catalog: Catalog,
     pub revision: i64,
     pub source_counts: std::collections::BTreeMap<&'static str, usize>,
@@ -948,6 +1017,57 @@ mod tests {
         std::fs::remove_file(p.with_extension("lock")).unwrap();
         std::fs::remove_file(p).unwrap();
         assert!(results.iter().all(|&d| d <= Duration::from_millis(500)));
+    }
+    #[test]
+    fn bulk_changes_are_atomic_and_revision_bound() {
+        let p = temp();
+        let mut db = Ledger::open(&p).unwrap();
+        let e = Entry {
+            merchant: None,
+            occurred_time: None,
+            income: false,
+            day: "2026-12-01".into(),
+            category: "餐饮".into(),
+            fen: 1200,
+            note: String::new(),
+        };
+        db.save("parent", &e).unwrap();
+        db.save("other", &e).unwrap();
+        db.save_event("refund", &e, Some(&Special::Refund(Some("parent".into()))))
+            .unwrap();
+        let m = db.search(&Filter::default()).unwrap();
+        let rev = m.revision;
+        let cat = m
+            .catalog
+            .items
+            .iter()
+            .find(|c| c.name == "交通")
+            .unwrap()
+            .id
+            .clone();
+        let all = m.targets.keys().cloned().collect::<Vec<_>>();
+        assert!(matches!(
+            db.bulk(rev, vec!["other".into(), "parent".into()], None),
+            Err(Failure::RefundConstraint)
+        ));
+        assert!(
+            db.bulk(rev, vec!["refund".into()], Some(cat.clone()))
+                .is_err()
+        );
+        assert_eq!(db.search(&Filter::default()).unwrap().rows, m.rows);
+        db.bulk(rev, all.clone(), Some(cat)).unwrap();
+        assert!(
+            db.search(&Filter::default())
+                .unwrap()
+                .rows
+                .iter()
+                .all(|r| r.category == "交通" && r.version == 2)
+        );
+        assert!(db.bulk(rev, all.clone(), None).is_err());
+        db.bulk(rev + 1, all, None).unwrap();
+        assert_eq!(db.search(&Filter::default()).unwrap().count, 0);
+        drop(db);
+        std::fs::remove_file(p).unwrap();
     }
     #[test]
     fn overview_uses_full_month() {
