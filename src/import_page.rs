@@ -99,19 +99,22 @@ pub(super) fn read_statement(
     Ok((rows, format, digest))
 }
 
-pub(super) fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .cursor_pointer()
-        .rounded_md()
-        .px_4()
-        .py_2()
-        .bg(rgb(theme::SELECTED))
-        .text_color(rgb(theme::BRAND))
-        .child(label)
-}
 impl Desktop {
+    pub(super) fn statement_button(&self, id: &'static str, label: &'static str) -> Stateful<Div> {
+        div()
+            .id(id)
+            .when(self.draft.is_none(), |el| {
+                el.role(gpui::Role::Button).aria_label(label)
+            })
+            .debug_selector(move || id.into())
+            .cursor_pointer()
+            .rounded_md()
+            .px_4()
+            .py_2()
+            .bg(rgb(theme::SELECTED))
+            .text_color(rgb(theme::BRAND))
+            .child(label)
+    }
     fn fetch_history<T: Send + 'static>(
         &mut self,
         query: impl FnOnce(
@@ -292,7 +295,7 @@ impl Desktop {
             return panel
                 .child(
                     div().flex().child(
-                        button("history-back", "返回批次列表 Esc")
+                        self.statement_button("history-back", "返回批次列表 Esc")
                             .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
                     ),
                 )
@@ -373,12 +376,12 @@ impl Desktop {
                     .items_center()
                     .gap_3()
                     .child(
-                        button("history-close", "返回导入 Esc")
+                        self.statement_button("history-close", "返回导入 Esc")
                             .on_click(cx.listener(|s, _, _, cx| s.back_history(cx))),
                     )
                     .when(n > 0, |d| {
                         d.child(
-                            button("history-prev", "上一页").on_click(
+                            self.statement_button("history-prev", "上一页").on_click(
                                 cx.listener(move |s, _, _, cx| s.history_page(n - 1, cx)),
                             ),
                         )
@@ -386,7 +389,7 @@ impl Desktop {
                     .child(format!("第 {} 页", n + 1))
                     .when(rows.first().is_some_and(|h| h.has_next_page), |d| {
                         d.child(
-                            button("history-next", "下一页").on_click(
+                            self.statement_button("history-next", "下一页").on_click(
                                 cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)),
                             ),
                         )
@@ -671,24 +674,26 @@ impl Desktop {
                     div()
                         .flex()
                         .gap_3()
-                        .child(button("resume-preview", "继续核对").on_click(cx.listener(
-                            |s, _, _, cx| {
-                                s.import_page.closing = false;
-                                cx.notify()
-                            },
-                        )))
-                        .child(button("discard-preview", "放弃预览").on_click(cx.listener(
-                            |s, _, _, cx| {
-                                if s.import_page.closing && !s.busy {
-                                    s.import_page = ImportPage {
-                                        message: "已放弃预览，未写入账本。请再次关闭窗口退出。"
-                                            .into(),
-                                        ..Default::default()
-                                    };
+                        .child(
+                            self.statement_button("resume-preview", "继续核对")
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.import_page.closing = false;
                                     cx.notify()
-                                }
-                            },
-                        ))),
+                                })),
+                        )
+                        .child(
+                            self.statement_button("discard-preview", "放弃预览")
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if s.import_page.closing && !s.busy {
+                                        s.import_page = ImportPage {
+                                            message: "已放弃预览，未写入账本。请再次关闭窗口退出。"
+                                                .into(),
+                                            ..Default::default()
+                                        };
+                                        cx.notify()
+                                    }
+                                })),
+                        ),
                 );
         }
         if let Some((n, rows)) = &self.import_page.history {
@@ -700,24 +705,25 @@ impl Desktop {
         if self.import_page.loading.0.is_some() {
             return panel
                 .child("正在生成预览，可切换页面。取消后将忽略后台结果，不会写入账本。")
-                .child(button("cancel-preview", "取消预览").on_click(cx.listener(
-                    |s, _, _, cx| {
-                        s.import_page.loading.cancel();
-                        s.import_page.message = if s.import_page.preview.is_some() {
-                            "已取消新预览，保留原文件的核对结果。"
-                        } else {
-                            "已取消预览，未写入账本。"
-                        }
-                        .into();
-                        cx.notify();
-                    },
-                )));
+                .child(
+                    self.statement_button("cancel-preview", "取消预览")
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.import_page.loading.cancel();
+                            s.import_page.message = if s.import_page.preview.is_some() {
+                                "已取消新预览，保留原文件的核对结果。"
+                            } else {
+                                "已取消预览，未写入账本。"
+                            }
+                            .into();
+                            cx.notify();
+                        })),
+                );
         }
         if self.import_page.replacing {
             return panel.child("要更换文件吗？新文件预览成功后，当前勾选和核对结果将丢失。已入账的流水不受影响。")
                 .child(div().flex().gap_3()
-.child(button("keep-preview", "继续核对原文件 Esc").on_click(cx.listener(|s, _, _, cx| s.keep_statement(cx))))
-                    .child(button("replace-preview", "确认更换文件").on_click(cx.listener(|s, _, _, cx| {
+.child(self.statement_button("keep-preview", "继续核对原文件 Esc").on_click(cx.listener(|s, _, _, cx| s.keep_statement(cx))))
+                    .child(self.statement_button("replace-preview", "确认更换文件").on_click(cx.listener(|s, _, _, cx| {
                         if s.import_page.replacing {
                             s.import_page.replacing = false;
                             s.select_file(cx);
@@ -729,15 +735,15 @@ impl Desktop {
                 .flex()
                 .gap_3()
                 .child(
-                    button("export-open", "导出 CSV Ctrl+E")
+                    self.statement_button("export-open", "导出 CSV Ctrl+E")
                         .on_click(cx.listener(|s, _, _, cx| s.open_export(cx))),
                 )
                 .child(
-                    button("history-open", "导入历史 Ctrl+H")
+                    self.statement_button("history-open", "导入历史 Ctrl+H")
                         .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
                 )
                 .child(
-                    button("pick-import", "选择 CSV / XLSX · Ctrl+O")
+                    self.statement_button("pick-import", "选择 CSV / XLSX · Ctrl+O")
                         .on_click(cx.listener(|s, _, _, cx| s.pick_statement(cx))),
                 ),
         );
@@ -770,15 +776,14 @@ impl Desktop {
                         .flex()
                         .gap_3()
                         .child(
-                            button("cancel-import", "返回核对 Esc").on_click(cx.listener(
-                                |s, _, _, cx| {
+                            self.statement_button("cancel-import", "返回核对 Esc")
+                                .on_click(cx.listener(|s, _, _, cx| {
                                     s.import_page.confirm = false;
                                     cx.notify()
-                                },
-                            )),
+                                })),
                         )
                         .child(
-                            button("commit-import", "确认入账 Ctrl+S")
+                            self.statement_button("commit-import", "确认入账 Ctrl+S")
                                 .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx))),
                         ),
                 );
@@ -787,36 +792,34 @@ impl Desktop {
             .child("F7 上一行 · F8 下一行 · F9 保留 · F10 跳过")
             .when(t.pending > 0, |d| {
                 d.child(
-                    div()
-                        .flex()
-                        .child(
-                            button("skip-pending", "跳过所有待核对项").on_click(cx.listener(
-                                |s, _, _, cx| {
-                                    if !s.busy
-                                        && !s.import_page.confirm
-                                        && let Some(p) = &mut s.import_page.preview
-                                    {
-                                        for i in 0..p.items.len() {
-                                            if p.items[i].selected().is_none() {
-                                                let _ = p.choose(i, false);
-                                            }
+                    div().flex().child(
+                        self.statement_button("skip-pending", "跳过所有待核对项")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if !s.busy
+                                    && !s.import_page.confirm
+                                    && let Some(p) = &mut s.import_page.preview
+                                {
+                                    for i in 0..p.items.len() {
+                                        if p.items[i].selected().is_none() {
+                                            let _ = p.choose(i, false);
                                         }
-                                        cx.notify()
                                     }
-                                },
-                            )),
-                        ),
+                                    cx.notify()
+                                }
+                            })),
+                    ),
                 )
             })
             .when(t.pending == 0 && t.count > 0, |d| {
-                d.child(div().flex().child(
-                    button("review-import", "下一步 · 确认 Ctrl+R").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.import_page.confirm = true;
-                            cx.notify()
-                        },
-                    )),
-                ))
+                d.child(
+                    div().flex().child(
+                        self.statement_button("review-import", "下一步 · 确认 Ctrl+R")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.import_page.confirm = true;
+                                cx.notify()
+                            })),
+                    ),
+                )
             })
             .child(
                 uniform_list(
