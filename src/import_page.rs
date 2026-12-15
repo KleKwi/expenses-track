@@ -216,7 +216,9 @@ impl Desktop {
         let page = *page;
         match key {
             "pageup" if page > 0 => self.history_page(page - 1, cx),
-            "pagedown" if n == 20 => self.history_page(page + 1, cx),
+            "pagedown" if rows.first().is_some_and(|h| h.has_next_page) => {
+                self.history_page(page + 1, cx)
+            }
             "f2" => {
                 if let Some(i) = p.batch_cursor {
                     self.show_batch(i, cx);
@@ -334,7 +336,7 @@ impl Desktop {
                         )
                     })
                     .child(format!("第 {} 页", n + 1))
-                    .when(rows.len() == 20, |d| {
+                    .when(rows.first().is_some_and(|h| h.has_next_page), |d| {
                         d.child(
                             button("history-next", "下一页").on_click(
                                 cx.listener(move |s, _, _, cx| s.history_page(n + 1, cx)),
