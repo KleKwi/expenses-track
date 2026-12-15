@@ -195,6 +195,30 @@ impl Desktop {
                 cx.stop_propagation();
                 return;
             }
+            if !mods.shift
+                && !mods.alt
+                && !mods.platform
+                && !mods.function
+                && ((mods.control && key == "o") || (!mods.control && key == "escape"))
+            {
+                let Some(owner) = owner.upgrade() else { return };
+                let s = owner.read(cx);
+                if s.page == crate::Page::Import
+                    && !s.probe
+                    && s.draft.is_none()
+                    && (key == "o" || s.replacing_statement())
+                {
+                    owner.update(cx, |s, cx| {
+                        if key == "o" {
+                            s.pick_statement(cx)
+                        } else {
+                            s.keep_statement(cx)
+                        }
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
+            }
             let delete_key = mods.control && key == "d";
             if delete_key && mods.shift && !mods.alt && !mods.platform && !mods.function {
                 let Some(owner) = owner.upgrade() else { return };

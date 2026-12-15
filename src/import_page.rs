@@ -448,6 +448,37 @@ impl Desktop {
         page.replacing = false;
         page.closing = true;
     }
+    pub(super) fn pick_statement(&mut self, cx: &mut Context<Self>) {
+        let p = &mut self.import_page;
+        if self.busy
+            || self.uncertain
+            || self.worker.is_none()
+            || self.draft.is_some()
+            || p.closing
+            || p.replacing
+            || p.history.is_some()
+            || p.export.is_some()
+            || p.loading.0.is_some()
+        {
+            return;
+        }
+        if p.preview.is_some() {
+            p.confirm = false;
+            p.replacing = true;
+            cx.notify();
+        } else {
+            self.select_file(cx);
+        }
+    }
+    pub(super) fn replacing_statement(&self) -> bool {
+        self.import_page.replacing
+    }
+    pub(super) fn keep_statement(&mut self, cx: &mut Context<Self>) {
+        if self.import_page.replacing {
+            self.import_page.replacing = false;
+            cx.notify();
+        }
+    }
     pub(super) fn import_panel(&self, cx: &mut Context<Self>) -> Div {
         let panel = div().flex().flex_col().flex_1().min_h_0().gap_3();
         if self.busy {
@@ -508,10 +539,7 @@ impl Desktop {
         if self.import_page.replacing {
             return panel.child("要更换文件吗？新文件预览成功后，当前勾选和核对结果将丢失。已入账的流水不受影响。")
                 .child(div().flex().gap_3()
-                    .child(button("keep-preview", "继续核对原文件").on_click(cx.listener(|s, _, _, cx| {
-                        s.import_page.replacing = false;
-                        cx.notify();
-                    })))
+.child(button("keep-preview", "继续核对原文件 Esc").on_click(cx.listener(|s, _, _, cx| s.keep_statement(cx))))
                     .child(button("replace-preview", "确认更换文件").on_click(cx.listener(|s, _, _, cx| {
                         if s.import_page.replacing {
                             s.import_page.replacing = false;
@@ -535,17 +563,8 @@ impl Desktop {
                         .on_click(cx.listener(|s, _, _, cx| s.history_page(0, cx))),
                 )
                 .child(
-                    button("pick-import", "选择单个 CSV / XLSX").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            if s.import_page.preview.is_some() {
-                                s.import_page.confirm = false;
-                                s.import_page.replacing = true;
-                                cx.notify();
-                            } else {
-                                s.select_file(cx);
-                            }
-                        },
-                    )),
+                    button("pick-import", "选择 CSV / XLSX · Ctrl+O")
+                        .on_click(cx.listener(|s, _, _, cx| s.pick_statement(cx))),
                 ),
         );
         let Some(p) = &self.import_page.preview else {

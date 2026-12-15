@@ -1612,13 +1612,18 @@ mod native_ui {
     fn replacement_preserves_choices_until_success() {
         with_window(|worker, view, cx| {
             click(cx, "nav-3");
-            click(cx, "pick-import");
+            cx.simulate_keystrokes("ctrl-o");
+            cx.run_until_parked();
             cx.simulate_path_prompt_response(|_| Some(vec!["ledger-v1.csv".into()]));
             cx.run_until_parked();
             click(cx, "skip-1");
-            click(cx, "pick-import");
+            cx.simulate_keystrokes("ctrl-o");
+            cx.run_until_parked();
             assert!(!cx.did_prompt_for_paths());
-            click(cx, "keep-preview");
+            cx.simulate_keystrokes("ctrl-o escape");
+            cx.run_until_parked();
+            assert!(!cx.did_prompt_for_paths());
+            assert!(cx.debug_bounds("skip-1").is_some());
             click(cx, "pick-import");
             click(cx, "replace-preview");
             assert!(cx.did_prompt_for_paths());
