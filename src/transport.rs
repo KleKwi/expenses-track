@@ -180,7 +180,7 @@ fn post(t: &Target, key: &str, prompt: &str) -> Result<String> {
             if n == 0 {
                 break;
             }
-            if bytes.len() + n as usize > 262144 {
+            if bytes.len() + n as usize > crate::ai::Protocol::MAX_RESPONSE_BYTES {
                 return Err("服务响应过大");
             }
             bytes.extend_from_slice(&buf[..n as usize]);
@@ -232,7 +232,16 @@ mod tests {
             sink.local_addr().unwrap().port()
         );
         for protocol in [Protocol::OpenAi, Protocol::Claude] {
-            for code in [307, 401, 429, 504, 200] {
+            let limit = Protocol::MAX_RESPONSE_BYTES;
+            for (code, size) in [
+                (307, 0),
+                (401, 0),
+                (429, 0),
+                (504, 0),
+                (200, 0),
+                (200, limit),
+                (200, limit + 1),
+            ] {
                 let server = TcpListener::bind("127.0.0.1:0").unwrap();
                 server.set_nonblocking(true).unwrap();
                 let mut target =
@@ -240,8 +249,25 @@ mod tests {
                 target.endpoint = format!("http://{}/fixture", server.local_addr().unwrap())
                     .parse()
                     .unwrap();
+                let mut payload = if size == 0 {
+                    "fixture-key".to_owned()
+                } else {
+                    let valid = match protocol {
+                        Protocol::OpenAi => {
+                            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}"#
+                        }
+                        Protocol::Claude => {
+                            r#"{"type":"message","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}"#
+                        }
+                    };
+                    valid.to_owned()
+                };
+                if size != 0 {
+                    payload.push_str(&" ".repeat(size - payload.len()));
+                }
                 let response = format!(
-                    "HTTP/1.1 {code} Test\r\nLocation: {location}\r\nContent-Length: 11\r\nConnection: close\r\n\r\nfixture-key"
+                    "HTTP/1.1 {code} Test\r\nLocation: {location}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
                 );
                 let peer = std::thread::spawn(move || {
                     let start = Instant::now();
@@ -294,6 +320,16 @@ mod tests {
                 let permit = session.authorize(&target, Purpose::Draft).unwrap();
                 let result = session.request(permit, Purpose::Draft, "fixture-prompt");
                 peer.join().unwrap();
+                if size != 0 {
+                    let expected = if size == limit {
+                        Ok("ok".to_owned())
+                    } else {
+                        Err("服务响应过大")
+                    };
+                    assert_eq!(protocol.response_text(payload.as_bytes()), expected);
+                    assert_eq!(result, expected);
+                    continue;
+                }
                 let expected = if code == 200 {
                     protocol.response_text(b"fixture-key").unwrap_err()
                 } else {

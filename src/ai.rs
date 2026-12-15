@@ -85,6 +85,8 @@ impl Protocol {
     }
 }
 impl Protocol {
+    pub(crate) const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+
     pub fn request_body(self, model: &str, prompt: &str) -> Vec<u8> {
         let mut body = serde_json::json!({"model":model,"messages":[{"role":"user","content":prompt}],"stream":false});
         if self == Self::Claude {
@@ -94,7 +96,7 @@ impl Protocol {
     }
     pub fn response_text(self, bytes: &[u8]) -> Result<String, &'static str> {
         const BAD: &str = "模型回复格式异常，请检查协议和模型配置";
-        if bytes.len() > 262144 {
+        if bytes.len() > Self::MAX_RESPONSE_BYTES {
             return Err("服务响应过大");
         }
         let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| BAD)?;
