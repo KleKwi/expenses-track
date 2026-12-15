@@ -11,6 +11,60 @@ pub(super) struct Export {
     menu: Option<usize>,
     mode: usize,
 }
+fn scope_summary(f: &Filter) -> String {
+    use expenses_track::{import::StatementFormat::*, storage::ExactKind::*};
+    let kind = match f.exact_kind {
+        Some(Expense) => "仅支出",
+        Some(Refund) => "仅退款",
+        Some(Transfer) => "仅转账",
+        None => match f.income {
+            Some(true) => "收入",
+            Some(false) => "支出（含退款）",
+            None => "全部类型",
+        },
+    };
+    let source = match f.statement_format {
+        Some(Wechat) => "微信支付",
+        Some(Alipay) => "支付宝",
+        Some(Ledger) => "账本模板",
+        Some(ExportV1) => "回导 V1",
+        Some(ExportV2) => "回导 V2",
+        None => match f.imported {
+            Some(true) => "文件导入",
+            Some(false) => "非导入",
+            None => "全部来源",
+        },
+    };
+    format!(
+        "{} 至 {}（含首尾） · {kind} · {source} · {} · 商户或备注：{}",
+        f.start.as_deref().unwrap_or("最早"),
+        f.end.as_deref().unwrap_or("最新"),
+        f.category.as_deref().unwrap_or("全部分类"),
+        if f.keyword.is_empty() {
+            "不限"
+        } else {
+            &f.keyword
+        }
+    )
+}
+
+#[core::prelude::v1::test]
+fn summary_tracks_export_scope() {
+    let applied = Filter {
+        exact_kind: Some(expenses_track::storage::ExactKind::Refund),
+        statement_format: Some(expenses_track::import::StatementFormat::Wechat),
+        keyword: "饭".into(),
+        ..Default::default()
+    };
+    let mut e = Export::default();
+    let summary = scope_summary(&e.filter(&applied).unwrap());
+    assert!(summary.contains("仅退款 · 微信支付") && summary.contains("商户或备注：饭"));
+    e.mode = 1;
+    assert_eq!(
+        scope_summary(&e.filter(&applied).unwrap()),
+        scope_summary(&Filter::default())
+    );
+}
 impl Export {
     fn filter(&self, applied: &Filter) -> Result<Filter, &'static str> {
         let mut f = match self.mode {
@@ -164,22 +218,7 @@ impl Desktop {
         let filter = e.filter(&self.applied);
         let summary = match &filter {
             Err(err) => err.to_string(),
-            Ok(f) => format!(
-                "{} 至 {}（含首尾） · {} · {} · 备注：{}",
-                f.start.as_deref().unwrap_or("最早"),
-                f.end.as_deref().unwrap_or("最新"),
-                match f.income {
-                    None => "全部收支",
-                    Some(true) => "收入",
-                    Some(false) => "支出",
-                },
-                f.category.as_deref().unwrap_or("全部分类"),
-                if f.keyword.is_empty() {
-                    "不限"
-                } else {
-                    &f.keyword
-                }
-            ),
+            Ok(f) => scope_summary(f),
         };
         panel.child(summary).child("导出所有匹配页，不含已删除流水。CSV 未加密，请妥善保存。回导时选择原文件，核对后合并，不替换整本。")
  .child(div().flex().gap_3().child(button("export-back","返回导入").on_click(cx.listener(|s,_,_,cx|{s.import_page.export=None;s.import_page.message.clear();cx.notify()}))).when_some(filter.ok(),|row,f|row.child(button("export-save","选择目录并导出").on_click(cx.listener(move|s,_,_,cx|s.choose_export(f.clone(),cx))))))
