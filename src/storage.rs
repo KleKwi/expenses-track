@@ -380,10 +380,21 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         ];
         {
             let mut totals = tx.prepare(&format!(
-                "SELECT kind,amount_fen,coalesce(name,''),occurred_day {base}"
+                "SELECT kind,amount_fen,coalesce(name,''),occurred_day,e.origin,(SELECT ib.statement_format FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id) {base}"
             ))?;
             let mut cursor = totals.query(args)?;
             while let Some(row) = cursor.next()? {
+                let label = match row.get::<_, String>(4)?.as_str() {
+                    "manual" => "非导入",
+                    "import" => match row.get::<_, Option<String>>(5)?.as_deref() {
+                        Some("wechat") => "微信支付",
+                        Some("alipay") => "支付宝",
+                        Some("ledger-v1" | "export-v1" | "export-v2") => "模板与回导",
+                        _ => "未知格式",
+                    },
+                    _ => "未知来源",
+                };
+                *result.source_counts.entry(label).or_default() += 1;
                 result.record(
                     &row.get::<_, String>(0)?,
                     row.get(1)?,
@@ -496,6 +507,7 @@ pub struct Filter {
 pub struct Matches {
     pub catalog: Catalog,
     pub revision: i64,
+    pub source_counts: std::collections::BTreeMap<&'static str, usize>,
     pub category_counts: std::collections::BTreeMap<String, usize>,
     pub range: Option<(String, String)>,
     as_of: Option<String>,
@@ -987,6 +999,10 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.revision, db.revision().unwrap());
         assert_eq!(snapshot.category_counts["餐饮"], 31);
+        assert_eq!(
+            snapshot.source_counts.values().sum::<usize>(),
+            snapshot.count
+        );
         assert_eq!(snapshot.categories["餐饮"], 899);
         assert_eq!(m.categories["餐饮"], 899);
         assert_eq!(m.daily[&start], 899);

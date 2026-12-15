@@ -576,6 +576,22 @@ mod tests {
             .count,
             186
         );
+        let all = db
+            .search(&Filter {
+                imported: Some(true),
+                page: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            all.source_counts,
+            std::collections::BTreeMap::from([
+                ("微信支付", 31),
+                ("支付宝", 31),
+                ("模板与回导", 93),
+                ("未知格式", 31)
+            ])
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
