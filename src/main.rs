@@ -2136,7 +2136,9 @@ mod native_ui {
             cx.update(|_, cx| gpui_widgets::text_input::bind_keys(cx));
             cx.simulate_keystrokes("ctrl-n");
             cx.run_until_parked();
-            cx.simulate_keystrokes("ctrl-t ctrl-up ctrl-down");
+            let expected =
+                cx.update(|_, cx| view.read(cx).draft.as_ref().unwrap().test_category(1));
+            cx.simulate_keystrokes("ctrl-t ctrl-up ctrl-down f7 f8 f8");
             cx.run_until_parked();
             cx.simulate_input("12");
             cx.simulate_keystrokes("ctrl-n");
@@ -2196,6 +2198,7 @@ mod native_ui {
             assert_eq!(saved[0].note, "早餐");
             assert_eq!(saved[0].merchant.as_deref(), Some("面馆"));
             assert_eq!(saved[0].occurred_time.as_deref(), Some("09:05:01"));
+            assert_eq!(saved[0].category, expected);
             click(cx, "new-entry");
             for (key, note) in [("tab", true), ("shift-tab", false)] {
                 cx.simulate_keystrokes(key);

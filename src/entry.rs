@@ -32,6 +32,17 @@ impl Fields {
     fn categories(&self) -> &[String] {
         &self.choices[self.income as usize]
     }
+    fn cycle_category(&mut self, next: bool) {
+        let n = self.categories().len();
+        if n == 0 || !matches!(self.special, None | Some(Special::Refund(None))) {
+            return;
+        }
+        self.category = if next {
+            (self.category + 1) % n
+        } else {
+            (self.category + n - 1) % n
+        };
+    }
     fn category_name(&self) -> Result<&str, &'static str> {
         if self.special == Some(Special::Transfer) {
             return Ok("");
@@ -120,6 +131,9 @@ impl Draft {
     pub(super) fn exit_prompt(&self) -> bool {
         self.error.is_some_and(|s| s.contains("放弃草稿"))
     }
+    pub(super) fn test_category(&self, index: usize) -> String {
+        self.fields.categories()[index].clone()
+    }
     pub(super) fn set_test_date(&mut self) {
         self.fields.date = Some((2026, 1, 2));
     }
@@ -131,8 +145,8 @@ impl Desktop {
         cx.intercept_keystrokes(move |event, w, cx| {
             let mods = &event.keystroke.modifiers;
             let key = event.keystroke.key.as_str();
-            if matches!(key, "r" | "s" | "t" | "up" | "down")
-                && mods.control
+            let category_key = matches!(key, "f7" | "f8") && !mods.control;
+            if (category_key || (matches!(key, "r" | "s" | "t" | "up" | "down") && mods.control))
                 && !mods.shift
                 && !mods.alt
                 && !mods.platform
@@ -150,7 +164,12 @@ impl Desktop {
                         .iter()
                         .any(|input| input.focus_handle(cx).is_focused(w))
                 {
-                    if key != "r" {
+                    if category_key {
+                        owner.update(cx, |s, cx| {
+                            s.draft.as_mut().unwrap().fields.cycle_category(key == "f8");
+                            cx.notify();
+                        });
+                    } else if key != "r" {
                         owner.update(cx, |s, cx| {
                             let d = s.draft.as_mut().unwrap();
                             let selected = if key == "t" {
@@ -742,7 +761,10 @@ impl Desktop {
                     })
                     .when(
                         matches!(f.special, None | Some(Special::Refund(None))),
-                        |el| el.child("分类").child(field_frame().child(category)),
+                        |el| {
+                            el.child("分类（F7 上一项，F8 下一项）")
+                                .child(field_frame().child(category))
+                        },
                     )
                     .child("备注（选填）")
                     .child(
