@@ -25,7 +25,3 @@ gpui = { version = "0.3.0", features = ["test-support"] }
 
 [profile.dev]
 debug = 0
-
-# GPUI 0.3.0: avoid Windows ICU in Shell jump-list descriptions on Server 2016.
-[patch.crates-io]
-gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
