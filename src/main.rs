@@ -1869,6 +1869,10 @@ impl Render for Desktop {
                                         .flex()
                                         .items_center()
                                         .justify_between()
+                                        .bg(rgb(0x243961))
+                                        .rounded_lg()
+                                        .px_3()
+                                        .mb_3()
                                         .child("✦  AI 助手")
                                         .child(
                                             div()
@@ -1880,33 +1884,14 @@ impl Render for Desktop {
                                                 .p_2()
                                                 .rounded_md()
                                                 .hover(|s| s.bg(rgb(theme::SELECTED)))
-                                                .child("收起 ×")
+                                                .child("−")
                                                 .tip(self.hints(), "Esc")
                                                 .on_click(cx.listener(|s, _, w, cx| {
                                                     s.toggle_assistant(w, cx)
                                                 })),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .id("assistant-scroll")
-                                        .flex_1()
-                                        .min_h_0()
-                                        .overflow_y_scroll()
-                                        .child(
-                                            div()
-                                                .id("assistant-status")
-                                                .role(gpui::Role::Status)
-                                                .aria_label(self.assistant.message.clone())
-                                                .a11y_synthetic_children(|tree| {
-                                                    tree.parent_node()
-                                                        .set_live(gpui::accesskit::Live::Polite)
-                                                })
-                                                .text_color(rgb(theme::MUTED))
-                                                .child(self.assistant.message.clone()),
-                                        )
-                                        .child(self.assistant_panel(cx)),
-                                ),
+                                .child(self.assistant_panel(cx)),
                         )
                         .apply(|el| motion::modal("assistant-in", el, false)),
                 )
@@ -2608,7 +2593,7 @@ mod native_ui {
             ] {
                 deliver(input, input, &format!(r#"{{"intent":"{intent}"}}"#), cx);
                 view.read_with(cx, |s, _| assert!(s.assistant.message.contains(hint)));
-                assert!(cx.debug_bounds("ai-ask").is_some());
+                assert!(cx.debug_bounds("ai-suggestions").is_some());
             }
             let reply = r#"{"intent":"draft","amount":"20","kind":"支出","day":"today","category":"餐饮","note":"午饭"}"#;
             deliver("午饭20", "午饭25", reply, cx);
@@ -2616,7 +2601,7 @@ mod native_ui {
                 assert!(s.assistant.message.contains("输入已变更"));
                 assert!(s.draft.is_none());
             });
-            assert!(cx.debug_bounds("ai-ask").is_some());
+            assert!(cx.debug_bounds("ai-suggestions").is_some());
             cx.simulate_keystrokes("f2");
             cx.run_until_parked();
             view.read_with(cx, |s, _| {
@@ -2627,7 +2612,7 @@ mod native_ui {
             cx.simulate_keystrokes("f3");
             cx.run_until_parked();
             view.read_with(cx, |s, _| assert!(s.draft.is_none()));
-            assert!(cx.debug_bounds("ai-ask").is_none());
+            assert!(cx.debug_bounds("ai-suggestions").is_none());
             click(cx, "ai-action");
             click(cx, "discard");
             deliver("午饭20", "午饭20", reply, cx);
@@ -2698,12 +2683,12 @@ mod native_ui {
                     s.assistant.pending_reply()
                 });
                 cx.run_until_parked();
-                assert!(cx.debug_bounds("ai-ask").is_none());
+                assert!(cx.debug_bounds("ai-suggestions").is_none());
                 let target = cx.debug_bounds("ai-action").unwrap().center();
                 let start = std::time::Instant::now();
                 cx.simulate_click(target, Modifiers::default());
                 cx.run_until_parked();
-                assert!(cx.debug_bounds("ai-ask").is_some());
+                assert!(cx.debug_bounds("ai-suggestions").is_some());
                 let elapsed = start.elapsed();
                 if i > 0 {
                     times.push(elapsed)
@@ -2743,7 +2728,9 @@ mod native_ui {
                 assert!(s.assistant.message.contains("设置"));
                 s.assistant.simulate_cancel(cx);
             });
-            click(cx, "ai-ask");
+            cx.simulate_input("花了多少？");
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
             view.read_with(cx, |s, _| {
                 assert!(s.assistant.message.contains("设置"));
             });

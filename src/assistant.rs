@@ -589,67 +589,38 @@ impl Desktop {
                 .cursor_pointer()
                 .caption(self.hints(), text)
         };
+        let idle = a.running.is_none() && a.ready.is_none();
         let destination = a
             .active
             .as_ref()
-            .map(|(t, _)| format!("发送至 {} · {}", t.destination(), "单笔记账 / 支出问题解析"))
+            .map(|(t, _)| format!("发送至 {} · 含输入、日期及分类", t.destination()))
             .unwrap_or_else(|| "未授权 · 不会发送数据".into());
         let label = if a.running.is_some() {
             "取消等待 F4"
         } else if a.ready.is_some() {
             "核对草稿 F2"
         } else {
-            "授权发送并生成草稿"
+            "发送"
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_1()
-            .bg(rgb(theme::SURFACE))
-            .rounded(px(theme::RADIUS))
-            .child(div().child("记一笔或查支出 · 例如：上月餐饮花了多少？").tip(self.hints(),"Ctrl+F"))
-            .child(div().id("assistant-query").role(gpui::Role::Group).aria_label("记一笔或查支出").child(a.input.clone()))
+        let log = div()
+            .id("assistant-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(theme::MUTED))
-                    .child(destination),
-            )
-            .child("记账和问题解析仅发送本次输入、本地日期、分类名称（问答含停用支出分类）及解析说明。确认保存前不写入账本。")
-            .child(
-                action("ai-action", label).bg(rgb(theme::PRIMARY))
-                    .text_color(rgb(theme::ON_PRIMARY))
+                    .id("assistant-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(a.message.clone())
+                    .a11y_synthetic_children(|tree| {
+                        tree.parent_node().set_live(gpui::accesskit::Live::Polite);
+                    })
+                    .bg(rgb(0x253147))
+                    .rounded_lg()
                     .p_3()
-                    .rounded_md()
-                    .on_click(cx.listener(|v, _, w, cx| {
-                        if v.draft.is_some() { return; }
-                        if v.assistant.running.is_some() {
-                            v.cancel_assistant_wait(cx);
-} else if v.assistant.ready.is_some() { v.review_assistant_draft(w,cx);
-                        } else {
-                            if !v.busy {
-                                v.assistant.send(v.catalog.clone(),cx)
-                            }
-                        }
-                        cx.notify()
-                    })),
+                    .mb_2()
+                    .child(a.message.clone()),
             )
-            .when(a.running.is_none() && a.ready.is_none(), |p| {
-                p.child(
-                    action("ai-ask", "授权发送问题并在本地查支出")
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            if !v.busy && v.draft.is_none() {
-                                v.assistant.ask(v.catalog.clone(),v.worker.clone(), cx);
-                            }
-                            cx.notify()
-                        })),
-                )
-            })
-            .when(a.running.is_none() && a.ready.is_none() && a.answer.is_none(), |p| {
-                p.child(action("ai-manual", "转手动记账 · 保留原输入，不发送请求 F3").text_color(rgb(theme::BRAND))
-.on_click(cx.listener(|v,_,w,cx|{if v.draft.is_none(){v.manual_from_assistant(w,cx)}})))
-            })
             .when_some(a.answer.as_ref(), |p, answer| {
                 p.child(
                     div()
@@ -665,15 +636,208 @@ impl Desktop {
                                 .map(|s| div().flex_none().child(s.clone())),
                         ),
                 )
-                .when(!answer.stale && answer.facts>0 && a.active.is_some() && a.running.is_none(),|p|p.child(action("ai-interpret", "单次授权：发送上方期间、分类与统计至上述服务，选取关注项").on_click(cx.listener(|v,_,_,cx|{if !v.busy && v.draft.is_none(){v.assistant.interpret(cx);cx.notify();}}))))
+                .when(
+                    !answer.stale && answer.facts > 0 && a.active.is_some() && a.running.is_none(),
+                    |p| {
+                        p.child(
+                            action(
+                                "ai-interpret",
+                                "单次授权：发送上方期间、分类与统计至上述服务，选取关注项",
+                            )
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                if !v.busy && v.draft.is_none() {
+                                    v.assistant.interpret(cx);
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                    },
+                )
                 .child(
-                    action("ai-details", if answer.stale {
+                    action(
+                        "ai-details",
+                        if answer.stale {
                             "重新计算（仅本地） F5"
                         } else {
                             "查看账单明细 F5"
-                        })
-.on_click(cx.listener(|v, _, _, cx| {if v.draft.is_none(){v.assistant_details(cx)}})),
+                        },
+                    )
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if v.draft.is_none() {
+                            v.assistant_details(cx)
+                        }
+                    })),
+                )
+            });
+        let send = action("ai-action", label)
+            .px_3()
+            .py_2()
+            .rounded_lg()
+            .text_color(rgb(theme::ON_PRIMARY))
+            .on_click(cx.listener(|v, _, w, cx| {
+                if v.draft.is_some() {
+                    return;
+                }
+                if v.assistant.running.is_some() {
+                    v.cancel_assistant_wait(cx);
+                } else if v.assistant.ready.is_some() {
+                    v.review_assistant_draft(w, cx);
+                } else {
+                    v.submit_message(cx)
+                }
+                cx.notify();
+            }));
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(log)
+            .when(idle, |p| {
+                p.child(
+                    div()
+                        .debug_selector(|| "ai-suggestions".into())
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(
+                            ["本月花了多少？", "餐饮占多少？", "午餐 32 元"]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, text)| {
+                                    div()
+                                        .id(("example", i))
+                                        .role(gpui::Role::Button)
+                                        .aria_label(text)
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(rgb(0x3b4b65))
+                                        .text_color(rgb(0xbcd1ff))
+                                        .px_2()
+                                        .py_1()
+                                        .hover(|s| s.bg(rgb(theme::SELECTED)))
+                                        .child(text)
+                                        .on_click(cx.listener(move |s, _, w, cx| {
+                                            let input = s.assistant.input.clone();
+                                            if input.read(cx).text().is_empty() {
+                                                input.update(cx, |t, cx| {
+                                                    t.set_text(text.to_owned(), w, cx)
+                                                });
+                                            }
+                                            w.focus(&s.assistant_focus(cx), cx);
+                                        }))
+                                }),
+                        ),
                 )
             })
+            .child(
+                div()
+                    .id("assistant-query")
+                    .role(gpui::Role::Group)
+                    .aria_label("记一笔或查支出")
+                    .tip(self.hints(), "Ctrl+F")
+                    .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
+                        if e.keystroke.key == "enter"
+                            && e.keystroke.modifiers == Modifiers::default()
+                            && !e.is_held
+                        {
+                            cx.stop_propagation();
+                            s.submit_message(cx);
+                        }
+                    }))
+                    .child(a.input.clone()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child(destination),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(idle && a.answer.is_none(), |p| {
+                        p.child(
+                            action("ai-manual", "转手动记账 F3")
+                                .text_color(rgb(theme::BRAND))
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    if v.draft.is_none() {
+                                        v.manual_from_assistant(w, cx)
+                                    }
+                                })),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(crate::motion::button(
+                        "send-motion",
+                        send,
+                        theme::PRIMARY,
+                        0x426fef,
+                        0x2448b0,
+                    )),
+            )
+    }
+    fn submit_message(&mut self, cx: &mut Context<Self>) {
+        if self.busy
+            || self.draft.is_some()
+            || self.assistant.running.is_some()
+            || self.assistant.ready.is_some()
+        {
+            return;
+        }
+        let text = self.assistant.input.read(cx).text();
+        if text.trim().is_empty() {
+            self.assistant.message = "说一笔消费，或问问本月支出…".into();
+        } else if is_expense_question(&text) {
+            self.assistant
+                .ask(self.catalog.clone(), self.worker.clone(), cx);
+        } else {
+            self.assistant.send(self.catalog.clone(), cx);
+        }
+        cx.notify();
+    }
+}
+fn is_expense_question(input: &str) -> bool {
+    let t = input.trim();
+    [
+        "多少",
+        "合计",
+        "总共",
+        "总计",
+        "统计",
+        "查一下",
+        "查查",
+        "查询",
+        "占比",
+        "比例",
+        "排行",
+        "最多",
+        "最高",
+        "几笔",
+        "哪类",
+        "支出情况",
+        "花了几",
+        "花在哪",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
+        || t.ends_with(['?', '？'])
+        || t.starts_with('查')
+        || (!t.chars().any(|c| c.is_ascii_digit())
+            && ["支出", "开销", "消费"].iter().any(|s| t.ends_with(s)))
+}
+#[cfg(test)]
+#[core::prelude::v1::test]
+fn routes_examples() {
+    for t in ["本月花了多少？", "餐饮占多少？", "上月支出", "查12月餐饮"] {
+        assert!(is_expense_question(t));
+    }
+    for t in ["午餐 32 元", "昨天花了20元", "工资到账5000"] {
+        assert!(!is_expense_question(t));
     }
 }
