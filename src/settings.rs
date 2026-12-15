@@ -53,8 +53,13 @@ impl Settings {
             return;
         }
         if !matches!(self.stage, Stage::Edit) {
+            self.message = match self.stage {
+                Stage::Review(_) => "已取消核对，未发送测试请求",
+                Stage::Testing(_) | Stage::Passed(_) => "配置操作已取消，已发送的请求无法撤回",
+                _ => "配置操作已取消",
+            }
+            .into();
             self.stage = Stage::Edit;
-            self.message = "配置操作已取消，已发送的请求无法撤回".into()
         }
     }
     fn test(&mut self, t: Target, cx: &mut Context<Desktop>) -> Result<(), &'static str> {

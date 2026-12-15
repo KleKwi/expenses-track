@@ -1258,6 +1258,9 @@ mod native_ui {
             let msg = view.read_with(cx, |s, _| s.settings.message.clone());
             assert!(cx.debug_bounds("config-test").is_some(), "{msg}");
             cx.simulate_keystrokes("f9 ctrl-s escape");
+            view.read_with(cx, |s, _| {
+                assert!(s.settings.message.contains("未发送测试请求"))
+            });
             assert!(cx.debug_bounds("config-review").is_some());
             click(cx, "config-remove");
             assert!(cx.debug_bounds("config-confirm").is_some());
