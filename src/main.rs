@@ -2349,6 +2349,18 @@ mod native_ui {
                 s.import_page.preview = Some(p);
                 cx.notify()
             });
+            for (width, height) in [(720., 720.), (1024., 550.), (1440., 900.)] {
+                cx.simulate_resize(gpui::size(px(width), px(height)));
+                cx.run_until_parked();
+                let last = cx.debug_bounds("import-stat-3").unwrap();
+                let action = cx.debug_bounds("skip-0").unwrap();
+                assert!(
+                    last.right() <= px(width)
+                        && last.bottom() <= action.top()
+                        && action.bottom() <= px(height),
+                    "{width} {last:?} {action:?}"
+                );
+            }
             click(cx, "skip-0");
             click(cx, "skip-1");
             assert!(cx.debug_bounds("review-import").is_none());

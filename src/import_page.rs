@@ -809,23 +809,65 @@ impl Desktop {
         };
         let panel = panel.child(toolbar.child(pick));
         let t = p.totals();
-        let panel = panel.child(format!(
-            "共 {} 行 · 已选 {} 笔 · 收入 {} · 净支出 {} · 待核对 {}",
-            p.items.len(),
-            t.count,
-            money(t.income),
-            money(t.expense),
-            t.pending
-        ));
-        let panel = panel.child(format!(
-            "支出原额 {} · 退款 {} · 内部转账 {}（不计收支）",
-            money(t.expense + t.refunds),
-            money(t.refunds),
-            money(t.transfers)
-        ));
-        let panel = panel.when(t.pending_possible > 0, |panel| {
-            panel.child(format!("待核对中有 {} 笔疑似重复：日期、收支方向和金额相同，未默认选中。请逐笔核对后保留或跳过。", t.pending_possible))
-        });
+        let panel = panel
+            .child(
+                div().flex().flex_wrap().gap_2().children(
+                    [
+                        (
+                            "已选 / 总行数",
+                            format!("{} / {}", t.count, p.items.len()),
+                            theme::INK,
+                        ),
+                        ("收入", money(t.income), 0x4dd0b8),
+                        ("净支出", money(t.expense), 0xff925c),
+                        (
+                            "待核对",
+                            format!("{} 笔", t.pending),
+                            if t.pending > 0 { 0xffda85 } else { theme::INK },
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (title, value, color))| {
+                        div()
+                            .debug_selector(move || format!("import-stat-{index}"))
+                            .flex_1()
+                            .min_w(px(102f32.max(24. + value.chars().count() as f32 * 10.)))
+                            .rounded_lg()
+                            .bg(rgb(theme::SURFACE))
+                            .px_3()
+                            .py_1()
+                            .child(div().text_xs().text_color(rgb(theme::MUTED)).child(title))
+                            .child(
+                                div()
+                                    .whitespace_nowrap()
+                                    .text_base()
+                                    .text_color(rgb(color))
+                                    .child(value),
+                            )
+                    }),
+                ),
+            )
+            .child(div().text_color(rgb(theme::MUTED)).child(format!(
+                "支出原额 {} · 退款 {} · 内部转账 {}（不计收支）",
+                money(t.expense + t.refunds),
+                money(t.refunds),
+                money(t.transfers)
+            )))
+            .when(t.pending_possible > 0, |panel| {
+                panel.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(0x382e20))
+                        .text_color(rgb(0xffda85))
+                        .child(format!(
+                            "{} 笔疑似重复未选中：日期、方向和金额相同。请对照后保留或跳过。",
+                            t.pending_possible
+                        )),
+                )
+            });
         if self.import_page.confirm {
             return panel
                 .child("确认将选中交易写入账本？暂不支持整批撤销，建议先备份。")
@@ -931,7 +973,13 @@ impl Desktop {
                                     .unwrap_or_default();
                                 div()
                                     .h(px(78.))
-                                    .bg(rgb(theme::SURFACE))
+                                    .bg(rgb(if s.import_page.cursor == Some(i) {
+                                        theme::SELECTED
+                                    } else {
+                                        theme::SURFACE
+                                    }))
+                                    .border_b_1()
+                                    .border_color(rgb(theme::LINE))
                                     .px_3()
                                     .flex()
                                     .items_center()
@@ -954,7 +1002,11 @@ impl Desktop {
                                             .child(
                                                 div()
                                                     .truncate()
-                                                    .text_color(rgb(theme::MUTED))
+                                                    .text_color(rgb(if item.selected().is_none() {
+                                                        0xffda85
+                                                    } else {
+                                                        theme::MUTED
+                                                    }))
                                                     .child(format!("{}{}", item.reason, peer)),
                                             ),
                                     )
