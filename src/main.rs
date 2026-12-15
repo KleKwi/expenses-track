@@ -1410,7 +1410,8 @@ impl Render for Desktop {
                             })
                             .rounded(px(theme::RADIUS))
                             .bg(rgb(theme::SURFACE))
-                            .p_6()
+                            .px_4()
+                            .py_2()
                             .child(message.to_owned())
                     })
                     .when(self.page == Page::Settings && !self.preview(), |p| {
