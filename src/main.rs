@@ -1,4 +1,59 @@
 mod assistant;
+
+// Windows translates these hit regions into caption messages, including WM_CLOSE.
+fn title_bar(maximized: bool) -> impl IntoElement {
+    use gpui::WindowControlArea::{Close, Drag, Max, Min};
+    let mut bar = div()
+        .flex()
+        .w_full()
+        .flex_shrink_0()
+        .h(px(34.))
+        .bg(rgb(0x151b26))
+        .text_color(rgb(0xeef3fd))
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .px_4()
+                .text_xs()
+                .window_control_area(Drag)
+                .child("小账本"),
+        );
+    for (id, label, glyph, area) in [
+        ("win-min", "最小化", "─", Min),
+        (
+            "win-max",
+            if maximized { "还原" } else { "最大化" },
+            if maximized { "❐" } else { "□" },
+            Max,
+        ),
+        ("win-close", "关闭", "×", Close),
+    ] {
+        bar = bar.child(
+            div()
+                .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .w(px(46.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |s| {
+                    s.bg(rgb(if id == "win-close" {
+                        0xc42b36
+                    } else {
+                        0x2c3444
+                    }))
+                })
+                .window_control_area(area)
+                .child(glyph),
+        );
+    }
+    bar
+}
 fn transaction_summary(merchant: Option<&str>, note: &str) -> String {
     match merchant {
         Some(name) if note.is_empty() => name.to_owned(),
@@ -818,8 +873,8 @@ impl Render for Desktop {
                     }),
             );
         }
-        div()
-            .size_full()
+        let content = div()
+            .relative().flex_1().min_h_0().w_full()
             .flex()
             .bg(rgb(theme::BG))
             .text_color(rgb(theme::INK))
@@ -968,7 +1023,16 @@ e.special.as_ref().map_or(if e.income {"+"}else{"−"},|s|s.label()),
             )
             .when(self.draft.is_some(), |root| {
                 root.child(self.entry_modal(cx))
+            });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(theme::FONT)
+            .when(!window.is_fullscreen(), |root| {
+                root.child(title_bar(window.is_maximized()))
             })
+            .child(content)
     }
 }
 
@@ -2943,6 +3007,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
+                    appears_transparent: true,
                     title: Some("Expenses Track".into()),
                     ..Default::default()
                 }),
