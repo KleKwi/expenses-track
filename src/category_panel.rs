@@ -227,20 +227,13 @@ impl Desktop {
     pub(super) fn category_panel(&self, e: &Editor, cx: &mut Context<Self>) -> Div {
         let direction = if e.income { "收入" } else { "支出" };
         use crate::KeyTip;
-        let row = || div().flex().items_center().gap_3();
+        let row = || div().flex().flex_wrap().items_center().gap_3();
         let action = |id: &'static str, label: &'static str| {
             button(self.hints(), id, label).on_click(cx.listener(move |s, _, w, cx| {
                 s.category_action(id, w, cx);
             }))
         };
-        let panel = div()
-            .p_5()
-            .bg(rgb(theme::SURFACE))
-            .rounded_md()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(format!("{direction}分类"));
+        let panel = settings_card().child(heading(format!("{direction}分类")));
         if let Some(form) = &e.form {
             return match form {
                 Form::Name(target, field) => panel
@@ -265,15 +258,19 @@ impl Desktop {
                 )),
             }
             .child(
-                row()
-                    .child(action("cat-back", "取消 Esc"))
-                    .child(action("cat-save", "确认保存 Ctrl+S")),
+                row().child(action("cat-back", "取消 Esc")).child(
+                    action("cat-save", "确认保存 Ctrl+S")
+                        .bg(rgb(theme::PRIMARY))
+                        .text_color(rgb(theme::ON_PRIMARY)),
+                ),
             );
         }
         let pages = e.items(&self.catalog).count().div_ceil(SIZE).max(1);
         let mut panel = panel
             .child(
                 div()
+                    .text_sm()
+                    .text_color(rgb(theme::MUTED))
                     .child("未分类不可修改")
                     .tip(self.hints(), "↑↓ 选本页分类"),
             )
@@ -287,7 +284,11 @@ impl Desktop {
                             "切换到收入 F6"
                         },
                     ))
-                    .child(action("cat-add", "新增分类 F9"))
+                    .child(
+                        action("cat-add", "新增分类 F9")
+                            .bg(rgb(theme::PRIMARY))
+                            .text_color(rgb(theme::ON_PRIMARY)),
+                    )
                     .child(action("cat-back", "返回设置 Esc")),
             );
         for (i, t) in e
@@ -296,10 +297,29 @@ impl Desktop {
             .take(SIZE)
             .enumerate()
         {
-            let mut line = row()
-                .child(if e.cursor == i { "选中" } else { "　　" })
-                .child(div().flex_1().truncate().child(t.name.clone()))
-                .child(if t.active { "启用中" } else { "已停用" });
+            let selected = e.cursor == i;
+            let mut line = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .min_h(px(58.))
+                .px_3()
+                .border_t_1()
+                .border_color(rgb(theme::LINE))
+                .when(selected, |d| d.bg(rgb(theme::SELECTED)).rounded_md())
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(theme::BRAND))
+                        .child(if selected { "选中" } else { "　　" }),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(t.name.clone()))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(if t.active { 0x4dd0b8 } else { theme::MUTED }))
+                        .child(if t.active { "启用中" } else { "已停用" }),
+                );
             if t.name != "未分类" {
                 for rename in [true, false] {
                     let id = if rename {
@@ -333,6 +353,10 @@ impl Desktop {
         }
         panel.child(
             row()
+                .justify_end()
+                .border_t_1()
+                .border_color(rgb(theme::LINE))
+                .pt_3()
                 .when(e.page > 0, |r| r.child(action("cat-prev", "上一页 F7")))
                 .child(format!("{} / {pages}", e.page + 1))
                 .when(e.page + 1 < pages, |r| {
