@@ -3860,7 +3860,7 @@ fn main() {
     let worker = owner.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_widgets::text_input::bind_keys(cx);
-        gpui_widgets::theme::set_theme(gpui_widgets::Theme::dark().with_accent(rgb(theme::BRAND)));
+        gpui_widgets::theme::set_theme(theme::widgets());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
