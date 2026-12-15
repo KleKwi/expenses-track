@@ -485,6 +485,62 @@ impl Desktop {
         }
         cats
     }
+    fn apply_filters(&mut self, cx: &mut Context<Self>) {
+        if self.worker.is_none() || self.busy {
+            return;
+        }
+        let mut cats = self.category_names();
+        cats.insert(0, "全部分类".into());
+        let f = &self.filters;
+        let [start, end] = f
+            .dates
+            .map(|d| d.map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}")));
+        if matches!((&start,&end),(Some(a),Some(b)) if a>b) {
+            self.status = "开始日期不能晚于结束日期".into();
+            cx.notify();
+            return;
+        }
+        self.applied = Filter {
+            month_offset: None,
+            start,
+            end,
+            exact_kind: {
+                use expenses_track::storage::ExactKind::*;
+                match f.kind {
+                    3 => Some(Expense),
+                    4 => Some(Refund),
+                    5 => Some(Transfer),
+                    _ => None,
+                }
+            },
+            income: match f.kind {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            },
+            category: (f.category != 0).then(|| cats[f.category].to_owned()),
+            keyword: f.keyword.read(cx).text().trim().to_owned(),
+            statement_format: {
+                use expenses_track::import::StatementFormat::*;
+                match f.source {
+                    3 => Some(Wechat),
+                    4 => Some(Alipay),
+                    5 => Some(Ledger),
+                    6 => Some(ExportV1),
+                    7 => Some(ExportV2),
+                    _ => None,
+                }
+            },
+            imported: match f.source {
+                1 => Some(false),
+                2..=7 => Some(true),
+                _ => None,
+            },
+            page: 0,
+        };
+        self.filters.menu = None;
+        self.request(None, cx);
+    }
     fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
         let mut cats = self.category_names();
         cats.insert(0, "全部分类".into());
@@ -590,7 +646,7 @@ impl Desktop {
         let mut actions = div()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .child("商户/备注 Ctrl+F")
             .child(
                 div()
@@ -598,11 +654,10 @@ impl Desktop {
                     .debug_selector(|| "keyword".into())
                     .child(f.keyword.clone()),
             );
-        for (i, label) in ["查询", "清空", "上一页 Ctrl+PgUp", "下一页 Ctrl+PgDn"]
+        for (i, label) in ["查询 F3", "清空", "上一页 Ctrl+PgUp", "下一页 Ctrl+PgDn"]
             .into_iter()
             .enumerate()
         {
-            let cats = cats.clone();
             let disabled = self.busy
                 || self.worker.is_none()
                 || i == 2 && self.applied.page == 0
@@ -625,56 +680,7 @@ impl Desktop {
                                 return;
                             }
                             match i {
-                                0 => {
-                                    let f = &s.filters;
-                                    let [start, end] = f.dates.map(|d| {
-                                        d.map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}"))
-                                    });
-                                    if matches!((&start,&end),(Some(a),Some(b)) if a>b) {
-                                        s.status = "开始日期不能晚于结束日期".into();
-                                        cx.notify();
-                                        return;
-                                    }
-                                    s.applied = Filter {
-                                        month_offset: None,
-                                        start,
-                                        end,
-                                        exact_kind: {
-                                            use expenses_track::storage::ExactKind::*;
-                                            match f.kind {
-                                                3 => Some(Expense),
-                                                4 => Some(Refund),
-                                                5 => Some(Transfer),
-                                                _ => None,
-                                            }
-                                        },
-                                        income: match f.kind {
-                                            1 => Some(false),
-                                            2 => Some(true),
-                                            _ => None,
-                                        },
-                                        category: (f.category != 0)
-                                            .then(|| cats[f.category].to_owned()),
-                                        keyword: f.keyword.read(cx).text().trim().to_owned(),
-                                        statement_format: {
-                                            use expenses_track::import::StatementFormat::*;
-                                            match f.source {
-                                                3 => Some(Wechat),
-                                                4 => Some(Alipay),
-                                                5 => Some(Ledger),
-                                                6 => Some(ExportV1),
-                                                7 => Some(ExportV2),
-                                                _ => None,
-                                            }
-                                        },
-                                        imported: match f.source {
-                                            1 => Some(false),
-                                            2..=7 => Some(true),
-                                            _ => None,
-                                        },
-                                        page: 0,
-                                    };
-                                }
+                                0 => return s.apply_filters(cx),
                                 1 => {
                                     s.filters = Filters::new(cx);
                                     s.applied = Filter::default()
@@ -2062,7 +2068,8 @@ mod native_ui {
                     cx.simulate_keystrokes("ctrl-f");
                     cx.run_until_parked();
                     cx.simulate_input("晚饭");
-                    click(cx, "action-0");
+                    cx.simulate_keystrokes("f3");
+                    cx.run_until_parked();
                     view.read_with(cx, |s, _| {
                         assert_eq!((s.rows.len(), s.applied.page), (28, 0))
                     });
