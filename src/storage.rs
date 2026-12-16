@@ -465,6 +465,23 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
             catalog,
             ..Default::default()
         };
+        // The recycle bin always spans the ledger, independent of the current filters.
+        if f.month_offset.is_none() {
+            let mut q=tx.prepare("SELECT e.id,occurred_day,coalesce(datetime(deleted_at,'localtime'),deleted_at),kind,amount_fen,coalesce(name,''),trim(coalesce(merchant,'')||' '||note) FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,e.id DESC")?;
+            result.deleted = q
+                .query_map([], |r| {
+                    Ok(DeletedBill {
+                        id: r.get(0)?,
+                        day: r.get(1)?,
+                        deleted: r.get(2)?,
+                        kind: r.get(3)?,
+                        fen: r.get(4)?,
+                        category: r.get(5)?,
+                        description: r.get(6)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+        }
         let f = if let Some(offset) = f.month_offset {
             let (start, end, today) = month_snapshot(&tx, offset)?;
             result.as_of = Some(today);
@@ -619,8 +636,19 @@ pub struct Filter {
     pub statement_format: Option<crate::import::StatementFormat>,
     pub page: usize,
 }
+#[derive(Debug)]
+pub struct DeletedBill {
+    pub id: String,
+    pub day: String,
+    pub deleted: String,
+    pub kind: String,
+    pub fen: i64,
+    pub category: String,
+    pub description: String,
+}
 #[derive(Default, Debug)]
 pub struct Matches {
+    pub deleted: Vec<DeletedBill>,
     /// All matching IDs at this revision, not just the visible page.
     pub ordered_amounts: Vec<(String, i64)>,
     pub targets: std::collections::BTreeMap<String, Option<bool>>,
@@ -1134,6 +1162,19 @@ mod tests {
         assert!(restored.rows.iter().all(|r| r.version == 4));
         assert!(db.restore_deleted(rev + 3, all.clone()).is_err());
         db.bulk(rev + 3, all, None).unwrap();
+        let trash = db
+            .search(&Filter {
+                keyword: "无匹配".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .deleted;
+        assert_eq!(trash.len(), 3);
+        assert!(
+            trash
+                .iter()
+                .all(|r| r.deleted.len() == 19 && r.category == "交通")
+        );
         assert_eq!(db.search(&Filter::default()).unwrap().count, 0);
         drop(db);
         std::fs::remove_file(p).unwrap();
