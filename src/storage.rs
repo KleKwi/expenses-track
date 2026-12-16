@@ -276,6 +276,10 @@ impl std::ops::Deref for Row {
 }
 #[derive(Clone)]
 pub enum Change {
+    Purge {
+        revision: i64,
+        ids: Vec<String>,
+    },
     RestoreDeleted {
         revision: i64,
         ids: Vec<String>,
@@ -293,6 +297,7 @@ pub enum Change {
 impl Ledger {
     fn apply(&mut self, change: Change) -> std::result::Result<(), Failure> {
         match change {
+            Change::Purge { revision, ids } => self.purge(revision, ids),
             Change::Create(id, e) => self.save(&id, &e).map_err(|_| Failure::Write),
             Change::CreateSpecial(id, e, event) => self
                 .save_event(&id, &e, Some(&event))
@@ -306,6 +311,32 @@ impl Ledger {
                 category_id,
             } => self.bulk(revision, ids, category_id),
         }
+    }
+    fn purge(&mut self, revision: i64, ids: Vec<String>) -> std::result::Result<(), Failure> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(write_failure)?;
+        Self::pick_deleted(&tx, revision, &ids)?;
+        if tx
+            .prepare("SELECT 1 FROM entries WHERE original_id IN picked AND id NOT IN picked")
+            .and_then(|mut q| q.exists([]))
+            .map_err(write_failure)?
+        {
+            return Err(Failure::RefundConstraint);
+        }
+        let count = tx
+            .execute(
+                "DELETE FROM entries WHERE id IN picked AND deleted_at IS NOT NULL",
+                [],
+            )
+            .map_err(write_failure)?;
+        if count != ids.len() {
+            return Err(Failure::Conflict);
+        }
+        tx.execute_batch("DROP TABLE temp.picked; UPDATE ledger_meta SET revision=revision+1")
+            .map_err(write_failure)?;
+        tx.commit().map_err(write_failure)
     }
     fn restore_deleted(
         &mut self,
@@ -1178,6 +1209,26 @@ mod tests {
             .unwrap()
             .deleted;
         assert_eq!(trash.len(), 3);
+        assert!(matches!(
+            db.purge(rev + 4, vec!["parent".into(), "other".into()]),
+            Err(Failure::RefundConstraint)
+        ));
+        assert!(db.purge(rev + 3, vec!["other".into()]).is_err());
+        assert_eq!(db.search(&Filter::default()).unwrap().deleted.len(), 3);
+        db.apply(Change::Purge {
+            revision: rev + 4,
+            ids: trash.iter().map(|b| b.id.clone()).collect(),
+        })
+        .unwrap();
+        assert!(db.search(&Filter::default()).unwrap().deleted.is_empty());
+        assert!(db.save("parent", &e).is_err());
+        assert!(
+            !db.0
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
         assert!(
             trash
                 .iter()

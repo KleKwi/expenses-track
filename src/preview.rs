@@ -185,6 +185,8 @@ impl Ledger {
             "SELECT e.id,e.kind='income',e.occurred_day,coalesce(c.name,''),e.amount_fen,e.note,e.kind,e.original_id,p.account,p.external_id,e.merchant AS merchant,e.occurred_time AS occurred_time
             FROM entries e LEFT JOIN categories c ON c.id=e.category_id LEFT JOIN import_rows p ON p.entry_id=e.original_id WHERE e.id=?1",
         )?;
+        let mut purged = HashSet::new();
+        let mut removed=tx.prepare("SELECT 1 FROM bill_ids b WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM entries e WHERE e.id=b.id)")?;
         let mut special_ids = HashSet::new();
         let mut keys = HashSet::new();
         let mut original = HashMap::new();
@@ -198,6 +200,10 @@ impl Ledger {
                 if !c.account.is_empty() && !c.external_id.is_empty() {
                     // Include tombstones: a merge must never resurrect a deleted entry.
                     let mut cursor = if c.account == super::transfer::LOCAL {
+                        if removed.exists([&c.external_id])? {
+                            purged.insert(c.line);
+                            continue;
+                        }
                         local.query([&c.external_id])?
                     } else {
                         q.query([&c.account, &c.external_id])?
@@ -254,7 +260,8 @@ impl Ledger {
             .iter()
             .zip(decisions)
             .map(|(c, d)| {
-if special_ids.contains(&c.line)
+if purged.contains(&c.line){return (Status::Conflict,"该本地编号已彻底删除".to_owned(),None,None);}
+                if special_ids.contains(&c.line)
                 {
                     return (
                         Status::Conflict,
@@ -561,6 +568,17 @@ mod tests {
                 .items
                 .iter()
                 .all(|i| i.status == Status::Existing)
+        );
+        let m = db.search(&Default::default()).unwrap();
+        let ids = m.targets.keys().cloned().collect::<Vec<_>>();
+        db.bulk(m.revision, ids.clone(), None).unwrap();
+        db.purge(m.revision + 1, ids).unwrap();
+        assert!(
+            db.preview(rows())
+                .unwrap()
+                .items
+                .iter()
+                .all(|i| i.status == Status::Conflict)
         );
         let mut changed = rows();
         changed[1].event = Some(ImportEvent::Refund(None));
