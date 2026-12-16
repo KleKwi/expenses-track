@@ -171,7 +171,7 @@ pub use backup::Snapshot;
 pub use categories::{Catalog, Category, CategoryChange};
 #[path = "history.rs"]
 mod history;
-pub use history::History;
+pub use history::{History, ImportOverview};
 #[path = "preview.rs"]
 mod preview;
 #[path = "transfer.rs"]
