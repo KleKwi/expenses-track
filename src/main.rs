@@ -3213,7 +3213,9 @@ mod native_ui {
                     .count,
                 1
             );
-            choose(file.clone(), cx);
+            click(cx, "data-recent0");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("data-replace").is_some());
             cx.simulate_keystrokes("ctrl-s");
             cx.run_until_parked();
             assert!(cx.debug_bounds("data-cancel").is_some());
@@ -3226,6 +3228,17 @@ mod native_ui {
             cx.simulate_keystrokes("ctrl-b");
             cx.run_until_parked();
             assert!(cx.debug_bounds("data-open").is_some());
+            let original = dir.join("original.sqlite3");
+            std::fs::rename(&file, &original).unwrap();
+            w.snapshot(file.clone()).unwrap().recv().unwrap().unwrap();
+            click(cx, "data-recent0");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("data-replace").is_none());
+            view.read_with(cx, |s, _| {
+                assert!(s.settings.message.contains("备份文件已变化"))
+            });
+            std::fs::remove_file(&file).unwrap();
+            std::fs::rename(original, &file).unwrap();
             assert_eq!(w.request(None).unwrap().recv().unwrap().unwrap().count, 1);
             choose(file, cx);
             click(cx, "data-replace");

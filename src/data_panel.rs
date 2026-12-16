@@ -10,27 +10,35 @@ fn file_name(kind: &str) -> String {
 }
 enum Job {
     Save(PathBuf),
-    Check(PathBuf),
+    Check(PathBuf, Option<Snapshot>),
     Replace(PathBuf, Snapshot, i64, PathBuf),
 }
 impl Job {
-    fn run(self, w: &Worker) -> Result<(Stage, String, bool), String> {
+    fn run(
+        self,
+        saved: &mut Option<(PathBuf, Snapshot)>,
+        w: &Worker,
+    ) -> Result<(Stage, String, bool), String> {
         let lost = "未收到数据库回执，请核对文件与账本后再操作";
         match self {
             Self::Save(dir) => {
                 let path = dir.join(file_name("backup"));
                 let info = w.snapshot(path.clone())?.recv().map_err(|_| lost)??;
+                *saved = Some((path.clone(), info.clone()));
                 Ok((
                     Stage::Data,
                     format!("已备份 {} 笔 · {}", info.count, path.display()),
                     false,
                 ))
             }
-            Self::Check(path) => {
+            Self::Check(path, expected) => {
                 let (info, rev) = w
                     .inspect_restore(path.clone())?
                     .recv()
                     .map_err(|_| lost)??;
+                if expected.is_some_and(|v| v != info) {
+                    return Err("备份文件已变化，请重新选择并核对".into());
+                }
                 let safe = path.with_file_name(file_name("before-restore"));
                 Ok((
                     Stage::Replace(path, info, rev, safe),
@@ -58,7 +66,7 @@ impl Desktop {
             if path.is_dir() {
                 Job::Save(path)
             } else {
-                Job::Check(path)
+                Job::Check(path, None)
             },
             cx,
         )
@@ -73,6 +81,16 @@ impl Desktop {
             ("data-panel", Stage::Edit) | ("data-cancel", Stage::Replace(..)) => {
                 a.stage = Stage::Data;
                 a.message = "备份与恢复 · 仅在本机处理".into()
+            }
+            ("data-recent0" | "data-recent1" | "data-recent2", Stage::Data) => {
+                let index = match id {
+                    "data-recent0" => 0,
+                    "data-recent1" => 1,
+                    _ => 2,
+                };
+                if let Some((path, info)) = a.backups.get(index).cloned() {
+                    self.run_data(Job::Check(path, Some(info)), cx)
+                }
             }
             ("data-save" | "data-open", Stage::Data) => {
                 let save = id == "data-save";
@@ -94,7 +112,7 @@ impl Desktop {
                                     if save {
                                         Job::Save(path)
                                     } else {
-                                        Job::Check(path)
+                                        Job::Check(path, None)
                                     },
                                     cx,
                                 )
@@ -123,17 +141,25 @@ impl Desktop {
         self.busy = true;
         self.settings.stage = Stage::Data;
         self.settings.message = "正在处理账本，请勿关闭窗口…".into();
-        let task = cx
-            .background_executor()
-            .spawn(async move { job.run(&worker) });
+        let task = cx.background_executor().spawn(async move {
+            {
+                let mut saved = None;
+                let result = job.run(&mut saved, &worker);
+                (result, saved)
+            }
+        });
         cx.spawn(async move |view, cx| {
-            let result = task.await;
+            let (result, saved) = task.await;
             let _ = view.update(cx, |s, cx| {
                 s.busy = false;
                 match result {
                     Err(e) => s.settings.message = e,
                     Ok((stage, message, restored)) => {
                         s.settings.stage = stage;
+                        if let Some(record) = saved {
+                            s.settings.backups.insert(0, record);
+                            s.settings.backups.truncate(3);
+                        }
                         s.settings.message = message;
                         if restored {
                             s.overview = None;

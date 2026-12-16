@@ -31,6 +31,7 @@ pub(super) struct Settings {
     protocol: Protocol,
     base: Entity<TextInput>,
     model: Entity<TextInput>,
+    backups: Vec<(std::path::PathBuf, expenses_track::storage::Snapshot)>,
     stage: Stage,
     models: bool,
     pub message: String,
@@ -71,6 +72,7 @@ impl Settings {
             base: cx.new(input::ime_input),
             model: cx.new(input::ime_input),
             stage: Stage::Edit,
+            backups: Vec::new(),
             models: false,
             message: "个人账本 · 人民币（CNY） · AI 默认关闭".into(),
         }
@@ -458,14 +460,16 @@ impl Desktop {
         };
         match &a.stage {
 Stage::Categories(editor)=>{let categories=self.category_panel(editor,cx);if editor.route()=="categories" {layout(categories)} else {categories}},
-Stage::Data=>layout(settings_card().child(heading("本地备份"))
+Stage::Data=>{
+let mut records=settings_card().child(heading("备份记录")).child(div().text_sm().text_color(rgb(theme::MUTED)).child(if a.backups.is_empty(){"本次运行尚未创建备份。可选择已有备份文件。"}else{"本次运行最近创建的 3 份备份"}));
+for (i,(path,info)) in a.backups.iter().enumerate(){records=records.child(row().border_t_1().border_color(rgb(theme::LINE)).pt_2().child(div().flex_1().min_w_0().child(format!("{} UTC · {} 笔",info.created,info.count)).child(div().truncate().text_sm().text_color(rgb(theme::MUTED)).child(path.display().to_string()))).child(action(["data-recent0","data-recent1","data-recent2"][i],"恢复此版本")));}
+layout(div().flex().flex_col().gap(px(18.)).child(settings_card().child(heading("本地备份"))
 .child(notice().child("备份未加密，包含账单、分类及导入历史，不包含 AI 密钥。"))
-.child(item("创建完整备份","请选择可信的本地目录。").child(action("data-save","选择目录并备份 Ctrl+S")))
-.child(item("从备份恢复","覆盖前先创建安全副本，创建失败则停止恢复。").child(action("data-open","检查备份文件 Ctrl+O")))
-.child(actions().child(action("config-back","返回 Esc")))),
-            Stage::Replace(path, info, _, safe) => settings_card()
-                .child(heading("确认恢复账本"))
-                .child(format!("备份：{}", path.display()))
+.child(item("创建完整备份","请选择可信的本地目录。").child(action("data-save","创建备份 Ctrl+S").bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_PRIMARY))))
+.child(item("从备份恢复","覆盖前先创建安全副本，创建失败则停止恢复。").child(action("data-open","选择备份 Ctrl+O")))
+.child(actions().child(action("config-back","返回 Esc")))).child(records))},
+Stage::Replace(path, info, _, safe) => settings_card().max_w(px(620.)).w_full().mx_auto()
+.child(heading("确认恢复账本")).child(notice().child(format!("备份：{}",path.display())))
                 .child(format!("{} UTC · 有效流水 {} 笔 · 版本 {}", info.created, info.count, info.revision))
                 .child(format!("恢复前安全副本：{}", safe.display()))
                 .child(div().text_color(rgb(theme::ERROR)).child("整本替换当前交易、分类及导入历史，不合并。未提交的导入预览和问答将清除。只恢复可信来源的文件。"))
