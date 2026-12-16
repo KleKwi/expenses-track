@@ -381,15 +381,27 @@ impl Desktop {
                 .bg(rgb(theme::SELECTED))
                 .text_color(rgb(theme::BRAND))
         };
-        let panel = settings_card().child(heading("AI 模型服务")).child(
-            notice().child(
-                self.assistant
-                    .active
-                    .as_ref()
-                    .map(|(t, _)| format!("AI 已启用 · {}", t.destination()))
-                    .unwrap_or_else(|| "AI 服务 · 已关闭".into()),
-            ),
-        );
+        let panel = settings_card()
+            .child(row().justify_between().child(heading("AI 模型服务")).child(
+                div().text_sm().text_color(rgb(theme::BRAND)).child(
+                    if self.assistant.active.is_some() {
+                        "已启用"
+                    } else {
+                        "已关闭"
+                    },
+                ),
+            ))
+            .child(
+                notice().child(
+                    self.assistant
+                        .active
+                        .as_ref()
+                        .map(|(t, _)| format!("当前服务 · {}", t.destination()))
+                        .unwrap_or_else(|| {
+                            "核对服务地址和模型后，再授权测试连接。测试不发送账单。".into()
+                        }),
+                ),
+            );
         let rail = || {
             settings_card()
                 .when(wide, |d| d.w(px(232.)).flex_shrink_0())
@@ -465,28 +477,25 @@ Stage::Data=>layout(settings_card().child(heading("本地备份"))
                 let field = |label: &'static str, key: &'static str| {
                     div().text_color(rgb(theme::MUTED)).child(label).tip(self.hints(), key)
                 };
-                let service = panel
-                    .when(wide, |d| d.flex_1())
-                    .child(row().justify_between().child("服务协议").child(action(
+let service=panel.child(div().flex().gap_3().when(!wide,|d|d.flex_col()).child(div().flex().flex_col().gap_2().child(field("接口协议","F6")).child(action(
                         "config-switch",
                         if a.protocol == Protocol::OpenAi {
                             "OpenAI · 切换协议 F6"
                         } else {
                             "Claude · 切换协议 F6"
                         },
-                    )))
+                    ))).child(div().flex().flex_col().gap_2().min_w_0().when(wide,|d|d.flex_1()).debug_selector(||"model-column".into())                    .child(field("模型名称", "F8"))
+                    .child(div().id("service-model").role(gpui::Role::Group)
+                        .aria_label("AI 模型名称").child(a.model.clone()))))
                     .child(field("服务地址 · HTTPS Base URL", "F7"))
                     .child(div().id("service-url").role(gpui::Role::Group)
                         .aria_label("AI 服务地址（HTTPS Base URL）").child(a.base.clone()))
-                    .child(field("模型名称", "F8"))
-                    .child(div().id("service-model").role(gpui::Role::Group)
-                        .aria_label("AI 模型名称").child(a.model.clone()))
+.child(div().debug_selector(||"key-guidance".into()).child("API Key").child(div().text_sm().text_color(rgb(theme::MUTED)).child("下一步核对目标后，可从剪贴板粘贴密钥并授权测试。")))
                     .child(actions().border_t_1().border_color(rgb(theme::LINE)).pt_4()
-                        .child(action("config-review", "核对目标 F9")
-                            .bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_PRIMARY)))
                         .child(action("config-load", "读取已保存配置"))
                         .child(action("config-off", "关闭 AI"))
-                        .child(action("config-remove", "清除凭据").text_color(rgb(theme::ERROR))));
+                        .child(action("config-remove", "清除凭据").text_color(rgb(theme::ERROR))).child(action("config-review", "核对配置 F9")
+                            .bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_PRIMARY))));
 layout(if a.models {div().flex().flex_col().gap(px(18.)).child(service).child(settings_card().child(heading("数据权限")).child(item("账单解读","每次发送前核对数据范围，不自动上传账单。").child("逐次确认")).child(item("快速唤起","打开智能助手").child("Ctrl + 3")))} else {
 let group=|title:&'static str|settings_card().gap_0().child(heading(title).pb_3());
 div().flex().flex_col().gap(px(18.)).when(wide,|d|d.flex_1())
@@ -498,9 +507,7 @@ div().flex().flex_col().gap(px(18.)).when(wide,|d|d.flex_1())
             Stage::Restore(t) => panel.child(t.destination()).child(
                 actions().child(action("config-restore", "确认恢复并启用")).child(back()),
             ),
-            Stage::Review(t) => panel.child(t.destination())
-                .child("请复制 API Key。点击测试将读取剪贴板文本作为密钥，向上述服务发送最小测试，不含账本。请注意剪贴板历史与同步风险。")
-                .child(actions().child(action("config-test", "粘贴密钥并授权测试")).child(back())),
+Stage::Review(t) => panel.max_w(px(560.)).w_full().mx_auto().child(heading("核对配置")).child(notice().child(t.destination())).child("请复制 API Key。点击测试将读取剪贴板文本作为密钥，向上述服务发送最小测试，不含账本。请注意剪贴板历史与同步风险。").child(actions().child(back()).child(action("config-test", "粘贴密钥并授权测试").bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_PRIMARY)))),
             Stage::Passed(v) => panel.child(v.target().destination()).child(
                 actions().child(action("config-session", "仅本次启用"))
                     .child(action("config-save", "保存凭据并启用")).child(back()),

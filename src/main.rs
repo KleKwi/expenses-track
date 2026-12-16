@@ -3053,6 +3053,14 @@ mod native_ui {
                 let data = cx.debug_bounds("data-panel").unwrap();
                 let model = cx.debug_bounds("config-switch").unwrap();
                 assert!(model.right() <= px(width) && data.right() <= px(width));
+                let column = cx.debug_bounds("model-column").unwrap();
+                let key = cx.debug_bounds("key-guidance").unwrap();
+                assert!(key.top() >= column.bottom() && key.right() <= px(width));
+                if width >= 960. {
+                    assert!(model.right() <= column.left())
+                } else {
+                    assert!(model.bottom() <= column.top())
+                }
                 if width < 960. {
                     assert!(data.bottom() <= model.top())
                 } else {
