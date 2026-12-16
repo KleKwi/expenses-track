@@ -1,6 +1,7 @@
 mod assistant;
 mod bulk;
 mod charts;
+mod diagnostics;
 mod icons;
 mod stats_page;
 use icons::{Icon, icon};
@@ -431,6 +432,7 @@ impl Desktop {
             self.overview = None;
         }
         let Ok(reply) = worker.query(write, filter) else {
+            diagnostics::event("ERROR ledger queue unavailable");
             self.worker = None;
             self.status = "账本暂不可用，请重新启动".into();
             cx.notify();
@@ -451,6 +453,15 @@ impl Desktop {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
+                match &result {
+                    Err(_) => diagnostics::event("ERROR ledger response lost"),
+                    Ok(Err(Failure::Unavailable(_))) => {
+                        diagnostics::event("ERROR ledger unavailable")
+                    }
+                    Ok(Err(Failure::Write)) => diagnostics::event("ERROR ledger write failed"),
+                    Ok(Err(Failure::Refresh)) => diagnostics::event("ERROR ledger refresh failed"),
+                    _ => {}
+                }
                 if let Ok(Ok(m)) = &result {
                     this.catalog = m.catalog.clone();
                 }
@@ -5149,6 +5160,9 @@ mod native_ui {
 }
 fn main() {
     let probe = std::env::args_os().any(|a| a == "--probe-list" || a == "--probe-input");
+    if !probe {
+        diagnostics::init();
+    }
     let owner = if probe {
         None
     } else {
@@ -5166,6 +5180,9 @@ fn main() {
             .and_then(|p| Worker::start(p.join("ledger.sqlite3")).ok())
             .map(std::sync::Arc::new)
     };
+    if !probe && owner.is_none() {
+        diagnostics::event("ERROR ledger worker initialization failed");
+    }
     let worker = owner.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_widgets::text_input::bind_keys(cx);
@@ -5219,15 +5236,19 @@ keys:Default::default(),page_motion:Default::default(),overlays:Default::default
             },
         );
         cx.spawn(async move |cx| match opening.await {
-            Ok(_) => cx.update(|cx| cx.activate(true)),
+            Ok(_) => {diagnostics::event("INFO window opened");cx.update(|cx| cx.activate(true))},
             Err(error) => {
-                eprintln!("无法创建记账窗口: {error}");
+                diagnostics::event("ERROR window creation failed");
+                    eprintln!("无法创建记账窗口: {error}");
                 cx.update(|cx| cx.quit())
             }
         })
         .detach();
     });
     if let Some(worker) = owner.and_then(std::sync::Arc::into_inner) {
-        let _ = worker.shutdown();
+        if worker.shutdown().is_err() {
+            diagnostics::event("ERROR ledger worker shutdown failed");
+        }
     }
+    diagnostics::event("INFO application exit");
 }
