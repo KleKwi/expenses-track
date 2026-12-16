@@ -1042,7 +1042,7 @@ impl Desktop {
         self.filters.menu = None;
         self.request(None, cx);
     }
-    fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
+    fn filter_bar(&self, inline_bulk: bool, cx: &mut Context<Self>) -> Div {
         let mut cats = self.category_names();
         cats.insert(0, "全部分类".into());
         let f = &self.filters;
@@ -1206,7 +1206,14 @@ impl Desktop {
                     }),
             );
         }
-        div().flex().flex_col().gap_2().child(bar).child(actions)
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(bar)
+            .child(actions.when(inline_bulk, |row| {
+                row.child(div().flex_1()).child(self.bulk_bar(cx).mb_0())
+            }))
     }
 }
 impl Desktop {
@@ -1741,6 +1748,11 @@ impl Render for Desktop {
             window.request_animation_frame();
         }
         let totals = &self.ledger_stats;
+        let inline_bulk = window.viewport_size().width >= px(1280.)
+            && !self.preview()
+            && !self.probe
+            && !self.rows.is_empty()
+            && !self.has_bill_selection();
         let show_summary = self.page == Page::Ledger
             && !self.preview()
             && !self.busy
@@ -1967,7 +1979,7 @@ impl Render for Desktop {
                     )
                     .when(self.page == Page::Ledger && !self.preview(), |p| {
                         p.when(show_summary, |p| p.child(totals.ledger_summary()))
-                            .child(self.filter_bar(cx))
+                            .child(self.filter_bar(inline_bulk, cx))
                     })
                     .child({
                         let message = match self.page {
@@ -2299,7 +2311,7 @@ impl Render for Desktop {
                                         .child(row)
                                 }));
                             panel
-                                .child(self.bulk_bar(cx))
+                                .when(!inline_bulk, |panel| panel.child(self.bulk_bar(cx)))
                                 .tip(self.hints(), "F8 下一笔 · F9 下一笔支出")
                                 .child(
                                     div()

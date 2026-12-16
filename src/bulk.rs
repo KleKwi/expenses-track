@@ -102,6 +102,9 @@ impl Desktop {
             cx.notify();
         }
     }
+    pub(super) fn has_bill_selection(&self) -> bool {
+        !self.bulk.picked.is_empty()
+    }
     pub(super) fn bulk_ready(&self) -> bool {
         !self.busy
             && !self.uncertain
