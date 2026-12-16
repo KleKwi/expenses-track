@@ -1283,6 +1283,12 @@ impl Desktop {
 }
 #[derive(Default)]
 struct SidebarStats {
+    income: i128,
+    expense: i128,
+    count: usize,
+    income_count: usize,
+    purchases: usize,
+    refunds: usize,
     sources: Vec<(String, usize)>,
     categories: Vec<(String, usize)>,
 }
@@ -1297,6 +1303,12 @@ impl From<&expenses_track::storage::Matches> for SidebarStats {
         categories.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         categories.truncate(4);
         Self {
+            income: m.income,
+            expense: m.expense,
+            count: m.count,
+            income_count: m.income_count,
+            purchases: m.purchases,
+            refunds: m.refund_count,
             sources: m
                 .source_counts
                 .iter()
@@ -1304,6 +1316,78 @@ impl From<&expenses_track::storage::Matches> for SidebarStats {
                 .collect(),
             categories,
         }
+    }
+}
+impl SidebarStats {
+    fn ledger_summary(&self) -> Div {
+        let cells = [
+            (
+                "筛选结余",
+                yuan(self.income - self.expense),
+                "收入减净支出".to_string(),
+                theme::INK,
+            ),
+            (
+                "收入",
+                yuan(self.income),
+                format!("收入 {} 笔", self.income_count),
+                0x4dd0b8,
+            ),
+            (
+                "净支出",
+                yuan(self.expense),
+                format!("支出 {} 笔 · 退款 {} 笔", self.purchases, self.refunds),
+                0xffa479,
+            ),
+            (
+                "账单笔数",
+                format!("{} 笔", self.count),
+                "全部匹配记录".to_string(),
+                theme::INK,
+            ),
+        ];
+        div()
+            .debug_selector(|| "ledger-summary".into())
+            .flex()
+            .items_center()
+            .flex_none()
+            .h(px(112.))
+            .bg(rgb(theme::SURFACE))
+            .border_1()
+            .border_color(rgb(theme::LINE))
+            .rounded(px(theme::RADIUS))
+            .children(
+                cells
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (title, amount, note, color))| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px_5()
+                            .when(i != 0, |cell| {
+                                cell.border_l_1().border_color(rgb(theme::LINE))
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_color(rgb(theme::MUTED))
+                            .child(title)
+                            .child(
+                                div()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(color))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(px(if amount.chars().count() > 10 {
+                                        18.
+                                    } else {
+                                        27.
+                                    }))
+                                    .child(amount),
+                            )
+                            .child(div().text_xs().child(note))
+                    }),
+            )
     }
 }
 impl Render for Desktop {
@@ -1536,6 +1620,21 @@ impl Render for Desktop {
         if animating {
             window.request_animation_frame();
         }
+        let totals = &self.ledger_stats;
+        let show_summary = self.page == Page::Ledger
+            && !self.preview()
+            && !self.busy
+            && !self.uncertain
+            && !self.rows.is_empty()
+            && window.viewport_size().height >= px(780.)
+            && window.viewport_size().width >= px(1180.)
+            && [
+                totals.income,
+                totals.expense,
+                totals.income - totals.expense,
+            ]
+            .iter()
+            .all(|v| yuan(*v).chars().count() <= 15);
         let content = div()
             .relative()
             .flex_1()
@@ -1747,7 +1846,8 @@ impl Render for Desktop {
                             ),
                     )
                     .when(self.page == Page::Ledger && !self.preview(), |p| {
-                        p.child(self.filter_bar(cx))
+                        p.when(show_summary, |p| p.child(totals.ledger_summary()))
+                            .child(self.filter_bar(cx))
                     })
                     .child({
                         let message = match self.page {
@@ -1776,19 +1876,27 @@ impl Render for Desktop {
                             .px_4()
                             .py_2()
                             .child(message.to_owned());
-                        if self.page == Page::Overview
-                            && !self.preview()
-                            && self.overview.as_ref().is_some_and(|m| {
-                                m.range.as_ref().is_some_and(|(start, _)| {
-                                    message
-                                        == format!(
-                                            "{} 年 {} 月　·　{} 笔",
-                                            &start[..4],
-                                            &start[5..7],
-                                            m.count
-                                        )
+                        if (show_summary
+                            && message
+                                == format!(
+                                    "共 {} 笔　收入 {}　净支出 {}",
+                                    totals.count,
+                                    yuan(totals.income),
+                                    yuan(totals.expense)
+                                ))
+                            || self.page == Page::Overview
+                                && !self.preview()
+                                && self.overview.as_ref().is_some_and(|m| {
+                                    m.range.as_ref().is_some_and(|(start, _)| {
+                                        message
+                                            == format!(
+                                                "{} 年 {} 月　·　{} 笔",
+                                                &start[..4],
+                                                &start[5..7],
+                                                m.count
+                                            )
+                                    })
                                 })
-                            })
                         {
                             status
                                 .h_0()
@@ -4055,6 +4163,8 @@ mod native_ui {
                 cx.simulate_resize(gpui::size(px(width), px(height)));
                 cx.run_until_parked();
                 let nav = cx.debug_bounds("nav-3").unwrap();
+                assert_eq!(cx.debug_bounds("ledger-summary").is_some(), width >= 1180.);
+                view.read_with(cx, |s, _| assert_eq!(s.ledger_stats.count, 31));
                 let title = cx.debug_bounds("nav-title-3").unwrap();
                 assert!(title.left() >= nav.left() && title.right() <= nav.right());
                 assert!(cx.debug_bounds("tip-Ctrl+4").is_none());
