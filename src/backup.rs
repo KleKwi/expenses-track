@@ -33,10 +33,13 @@ fn validate(db: &Connection) -> rusqlite::Result<Snapshot> {
     if version >= 7 {
         expected.execute_batch(super::DETAILS_SCHEMA)?;
     }
+    if version >= 8 {
+        expected.execute_batch(super::IDS_SCHEMA)?;
+    }
     expected.execute_batch(META)?;
     let number = |sql| db.query_row(sql, [], |r| r.get::<_, i64>(0));
     if number("PRAGMA application_id")? != 1163415635
-        || !matches!(version, 2..=7)
+        || !matches!(version, 2..=8)
         || schema(db)? != schema(&expected)?
         || db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
         || db.prepare("PRAGMA foreign_key_check")?.exists([])?
@@ -74,6 +77,7 @@ fn replace(db: &mut Connection, stage: &Connection, revision: i64) -> rusqlite::
     let tables = [
         "categories",
         "entries",
+        "bill_ids",
         "operations",
         "import_batches",
         "import_rows",
@@ -83,7 +87,9 @@ fn replace(db: &mut Connection, stage: &Connection, revision: i64) -> rusqlite::
     }
     for name in tables {
         // Exclude the generated direction column; insert parents before linked refunds.
-        let sql = if name == "entries" {
+        let sql = if name == "bill_ids" {
+            "SELECT id FROM bill_ids EXCEPT SELECT id FROM entries".to_owned()
+        } else if name == "entries" {
             "SELECT id,kind,amount_fen,occurred_day,category_id,note,origin,version,created_at,updated_at,deleted_at,original_id,merchant,occurred_time FROM entries ORDER BY original_id IS NOT NULL".to_owned()
         } else {
             format!("SELECT * FROM {name}")
@@ -141,7 +147,7 @@ impl Ledger {
         let v = stage
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
-        if v < 7 {
+        if v < 8 {
             stage
                 .execute_batch("PRAGMA foreign_keys=OFF")
                 .map_err(|e| e.to_string())?;
@@ -165,8 +171,13 @@ impl Ledger {
                     .execute_batch(super::FORMAT_SCHEMA)
                     .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             }
+            if v < 7 {
+                stage
+                    .execute_batch(super::DETAILS_SCHEMA)
+                    .map_err(|e| e.to_string())?;
+            }
             stage
-                .execute_batch(super::DETAILS_SCHEMA)
+                .execute_batch(super::IDS_SCHEMA)
                 .map_err(|e| format!("暂存备份升级失败：{e}"))?;
             if validate(&stage).as_ref().ok() != Some(confirmed) {
                 return Err("升级后的备份校验失败".into());
