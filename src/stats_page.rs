@@ -51,6 +51,27 @@ fn date_edits_are_staged() {
     s.begin_dates();
     assert_eq!(s.chosen(), s.period);
 }
+fn ranked<K>(map: &std::collections::BTreeMap<K, i128>) -> Vec<(&K, i128)> {
+    let mut rows: Vec<_> = map.iter().map(|(k, v)| (k, *v)).collect();
+    rows.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+    rows
+}
+fn share(value: i128, total: i128) -> String {
+    if value <= 0 || total == 0 {
+        return "—".into();
+    }
+    let tenths = (value * 1000 + total / 2) / total;
+    format!("{}.{:01}%", tenths / 10, tenths % 10)
+}
+#[core::prelude::v1::test]
+fn refund_categories_remain_visible_without_negative_arcs() {
+    let map = std::collections::BTreeMap::from([("a", -50), ("b", 100), ("c", 200)]);
+    let rows = ranked(&map);
+    assert_eq!(rows[2].1, -50);
+    assert_eq!(share(rows[0].1, 300), "66.7%");
+    assert_eq!(share(-50, 300), "—");
+    assert_eq!(share(0, 0), "—");
+}
 fn series(
     span: &expenses_track::storage::statistics::Span,
     daily: &std::collections::BTreeMap<String, i128>,
@@ -422,7 +443,127 @@ impl Desktop {
                 yuan(m.refunds),
                 m.count
             )));
-        body = body.child(tabs).child(cards).child(chart);
+        let cats = ranked(&m.categories);
+        let values: Vec<_> = cats.iter().map(|(_, v)| (*v).max(0)).collect();
+        let total = values.iter().sum::<i128>();
+        let panel = |title: &'static str, hint: &'static str| {
+            div()
+                .min_w(px(340.))
+                .flex_1()
+                .p_4()
+                .rounded_lg()
+                .bg(rgb(theme::SURFACE))
+                .child(
+                    div()
+                        .mb_2()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(title)
+                        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(hint)),
+                )
+        };
+        let list = |id: &'static str| {
+            div()
+                .id(id)
+                .flex_1()
+                .min_w(px(258.))
+                .h(px(204.))
+                .overflow_y_scroll()
+        };
+        let row = || div().flex().items_center().gap_2().h(px(34.)).text_sm();
+        let name = |text: String| div().flex_1().min_w_0().truncate().child(text);
+        let empty = || {
+            div()
+                .py_4()
+                .text_color(rgb(theme::MUTED))
+                .child("本期暂无支出或退款")
+        };
+        let mut legend = list("stats-categories");
+        for (i, (cat, v)) in cats.iter().enumerate() {
+            legend = legend.child(
+                row()
+                    .child(div().size(px(9.)).rounded_full().bg(rgb(charts::color(i))))
+                    .child(name((*cat).clone()))
+                    .child(yuan(*v))
+                    .child(
+                        div()
+                            .w(px(58.))
+                            .text_right()
+                            .text_color(rgb(theme::MUTED))
+                            .child(share(*v, total)),
+                    ),
+            );
+        }
+        let mut category = panel(
+            "支出分类",
+            if total == m.expense {
+                "净额 / 占比"
+            } else {
+                "占比按正净额合计计算"
+            },
+        );
+        if cats.is_empty() {
+            category = category.child(empty())
+        } else {
+            let center = div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .child("净支出"),
+                )
+                .child(div().text_sm().child(yuan(m.expense)));
+            let ring = div()
+                .relative()
+                .size(px(165.))
+                .when(total > 0, |el| el.child(charts::ring(values, total)))
+                .child(center);
+            category = category.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(ring)
+                    .child(legend),
+            );
+        }
+        let mut merchant = panel("商户排行", "按净支出排序");
+        let mut merchants = list("stats-merchants");
+        for (i, (key, v)) in ranked(&r.merchants).into_iter().enumerate().take(6) {
+            merchants = merchants.child(
+                row()
+                    .child(
+                        div()
+                            .text_color(rgb(theme::BRAND))
+                            .child(format!("{:02}", i + 1)),
+                    )
+                    .child(name(key.clone().unwrap_or_else(|| "未填写商户".into())))
+                    .child(yuan(v)),
+            );
+        }
+        if r.merchants.is_empty() {
+            merchant = merchant.child(empty())
+        } else {
+            merchant = merchant.child(merchants)
+        }
+        body = body.child(tabs).child(cards).child(chart).child(
+            div()
+                .mt_3()
+                .flex()
+                .flex_wrap()
+                .gap_3()
+                .child(category)
+                .child(merchant),
+        );
         body
     }
 }
