@@ -2296,16 +2296,21 @@ mod native_ui {
             cx.simulate_input("午饭");
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
-            // Reveal uses wall time, unlike the simulated shortcut clock. Measure a settled frame.
+            // Finish the 160 ms entry transition on the same clock used by Render.
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_millis(200));
             view.update(cx, |s, cx| {
-                s.overlays.entry = Default::default();
-                s.overlays.entry.sample(
-                    true,
-                    std::time::Instant::now() - std::time::Duration::from_secs(1),
+                assert_eq!(
+                    s.overlays
+                        .entry
+                        .sample(true, cx.background_executor().now()),
+                    (1., false)
                 );
                 cx.notify();
             });
             cx.run_until_parked();
+            // Modal separately animates its top margin on the widget's wall clock.
+            std::thread::sleep(gpui_widgets::motion::mid_duration());
             cx.update(|w, _| w.refresh());
             cx.run_until_parked();
             let bounds = cx.debug_bounds("confirm-discard").unwrap();
