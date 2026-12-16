@@ -1222,21 +1222,35 @@ impl Desktop {
             "支出" => ("−", 0xff925c),
             _ => ("", theme::INK),
         };
-        let field = |title: &'static str, value: String| {
+        let stats = &self.ledger_stats;
+        let field = |label: &'static str, value: String| {
             div()
                 .mt_3()
                 .flex()
                 .gap_3()
+                .child(div().text_color(rgb(theme::MUTED)).child(label))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_right()
+                        .child(if value.is_empty() {
+                            "—".into()
+                        } else {
+                            value
+                        }),
+                )
+        };
+        let heading = |title: String| {
+            div()
+                .mt_4()
+                .pt_3()
                 .border_t_1()
                 .border_color(rgb(theme::LINE))
-                .pt_3()
-                .child(div().text_color(rgb(theme::MUTED)).child(title))
-                .child(div().flex_1().min_w_0().child(if value.is_empty() {
-                    "—".to_owned()
-                } else {
-                    value
-                }))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title)
         };
+        let amount = format!("{sign}{}", yuan(row.fen as i128));
         div()
             .id(("transaction-detail", index))
             .debug_selector(move || format!("detail-{index}"))
@@ -1246,43 +1260,106 @@ impl Desktop {
             .overflow_y_scroll()
             .rounded(px(theme::RADIUS))
             .bg(rgb(theme::SURFACE))
-            .p_4()
+            .p_5()
             .border_1()
             .border_color(rgb(theme::LINE))
             .child(
                 div()
-                    .text_base()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("交易详情"),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().size(px(10.)).rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(if row.category.is_empty() {
+                                kind.to_owned()
+                            } else {
+                                row.category.clone()
+                            }),
+                    ),
             )
             .child(
                 div()
                     .mt_3()
-                    .text_2xl()
+                    .text_size(px(if amount.chars().count() > 12 {
+                        20.
+                    } else {
+                        32.
+                    }))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(color))
-                    .child(format!("{sign}{}", yuan(row.fen as i128))),
+                    .child(amount),
             )
-            .child(field("商户", row.merchant.clone().unwrap_or_default()))
+            .child(
+                div().mt_2().font_weight(gpui::FontWeight::MEDIUM).child(
+                    row.merchant
+                        .clone()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| "商户未填写".into()),
+                ),
+            )
             .child(field(
-                "时间",
+                "交易时间",
                 format!(
                     "{} {}",
                     row.day,
                     row.occurred_time.as_deref().unwrap_or_default()
                 ),
             ))
-            .child(field("类型", kind.to_owned()))
             .child(field("来源", row.source_label.into()))
-            .when_some(row.category_net, |panel, net| {
-                panel.child(field("筛选内同类净支出", yuan(net)))
-            })
-            .child(field("分类", row.category.clone()))
+            .child(field("交易类型", kind.to_owned()))
             .child(field("备注", row.note.clone()))
+            .when_some(row.category_net, |panel, net| {
+                let (count, share) = stats.category_details[&row.category];
+                panel
+                    .child(heading("筛选内同类净支出".into()))
+                    .child(field("支出笔数", format!("{count} 笔")))
+                    .child(
+                        div()
+                            .mt_2()
+                            .flex()
+                            .justify_between()
+                            .child(yuan(net))
+                            .when_some(share, |d, v| {
+                                d.child(format!("占比 {}.{}%", v / 10, v % 10))
+                            }),
+                    )
+                    .when_some(share, |p, v| {
+                        p.child(
+                            div()
+                                .mt_2()
+                                .h(px(6.))
+                                .rounded_full()
+                                .bg(rgb(theme::LINE))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .w(gpui::relative(v as f32 / 1000.))
+                                        .bg(rgb(theme::BRAND)),
+                                ),
+                        )
+                    })
+            })
+            .when_some(stats.month_series(&row.day), |p, (first, last, values)| {
+                p.child(heading(format!("{} 月 · 筛选内每日净支出", &row.day[5..7])))
+                    .child(charts::trend(values))
+                    .child(
+                        div()
+                            .debug_selector(|| "detail-trend".into())
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .child(format!("{first} 日至 {last} 日 · 含退款")),
+                    )
+            })
     }
 }
 #[derive(Default)]
 struct SidebarStats {
+    net_days: std::collections::BTreeMap<String, i128>,
+    category_details: std::collections::BTreeMap<String, (usize, Option<i128>)>,
     days: std::collections::BTreeMap<String, (i128, i128)>,
     income: i128,
     expense: i128,
@@ -1304,6 +1381,11 @@ impl From<&expenses_track::storage::Matches> for SidebarStats {
         categories.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         categories.truncate(4);
         Self {
+            net_days: m.daily.clone(),
+            category_details: expenses_track::question::breakdown(m, None)
+                .into_iter()
+                .map(|r| (r.category.to_owned(), (r.count, r.tenths)))
+                .collect(),
             days: m
                 .rows
                 .iter()
@@ -1333,6 +1415,29 @@ impl From<&expenses_track::storage::Matches> for SidebarStats {
     }
 }
 impl SidebarStats {
+    fn month_series(&self, day: &str) -> Option<(usize, usize, Vec<i128>)> {
+        let prefix = day.get(..8)?;
+        let mut days = self
+            .net_days
+            .range(format!("{prefix}01")..=format!("{prefix}31"));
+        let first = days.next()?.0[8..].parse::<usize>().ok()?;
+        let last = days
+            .next_back()
+            .and_then(|(d, _)| d[8..].parse().ok())
+            .unwrap_or(first);
+        Some((
+            first,
+            last,
+            (first..=last)
+                .map(|i| {
+                    self.net_days
+                        .get(&format!("{prefix}{i:02}"))
+                        .copied()
+                        .unwrap_or(0)
+                })
+                .collect(),
+        ))
+    }
     fn ledger_summary(&self) -> Div {
         let cells = [
             (
@@ -4180,6 +4285,23 @@ mod native_ui {
             click(cx, "trash-confirm");
             assert!(read().deleted.is_empty());
         });
+    }
+    #[test]
+    fn detail_series_keeps_refunds_and_calendar_gaps() {
+        let mut stats = SidebarStats::default();
+        for (day, amount) in [
+            ("2026-01-31", 300),
+            ("2026-02-02", 400),
+            ("2026-02-04", -100),
+        ] {
+            stats.net_days.insert(day.to_owned(), amount);
+        }
+        assert_eq!(
+            stats.month_series("2026-02-04"),
+            Some((2, 4, vec![400, 0, -100]))
+        );
+        assert_eq!(stats.month_series("2026-01-31"), Some((31, 31, vec![300])));
+        assert_eq!(stats.month_series("2026-03-01"), None);
     }
     #[test]
     fn ledger_filters_and_last_page_delete() {

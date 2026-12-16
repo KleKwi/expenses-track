@@ -39,6 +39,54 @@ pub fn ring(values: Vec<i128>, total: i128) -> impl IntoElement {
     .size(px(165.))
 }
 
+pub fn trend(values: Vec<i128>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, w, _| {
+            let low = values.iter().copied().min().unwrap_or(0).min(0);
+            let high = values.iter().copied().max().unwrap_or(0).max(0);
+            let y = |v: i128| {
+                b.top()
+                    + px(5.)
+                    + (b.size.height - px(10.)) * ((high - v) as f32 / (high - low).max(1) as f32)
+            };
+            let zero = y(0);
+            w.paint_quad(fill(
+                Bounds::new(point(b.left(), zero), size(b.size.width, px(1.))),
+                rgb(crate::theme::MUTED),
+            ));
+            let mut line = PathBuilder::stroke(px(2.));
+            let step = b.size.width / (values.len().saturating_sub(1).max(1) as f32);
+            for (i, &v) in values.iter().enumerate() {
+                let p = point(b.left() + step * i as f32, y(v));
+                if i == 0 {
+                    line.move_to(p)
+                } else {
+                    line.line_to(p)
+                }
+                if values.len() == 1 {
+                    w.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(b.center().x - px(3.), p.y - px(3.)),
+                                size(px(6.), px(6.)),
+                            ),
+                            rgb(0x608cff),
+                        )
+                        .corner_radii(px(3.)),
+                    );
+                }
+            }
+            if values.len() > 1
+                && let Ok(path) = line.build()
+            {
+                w.paint_path(path, rgb(0x608cff));
+            }
+        },
+    )
+    .w_full()
+    .h(px(120.))
+}
 pub fn bars(values: Vec<i128>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
