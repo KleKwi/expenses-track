@@ -2174,6 +2174,18 @@ mod native_ui {
             cx.simulate_input("午饭");
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
+            // Reveal uses wall time, unlike the simulated shortcut clock. Measure a settled frame.
+            view.update(cx, |s, cx| {
+                s.overlays.entry = Default::default();
+                s.overlays.entry.sample(
+                    true,
+                    std::time::Instant::now() - std::time::Duration::from_secs(1),
+                );
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
             let bounds = cx.debug_bounds("confirm-discard").unwrap();
             assert!(cx.debug_bounds("tip-Enter").is_none());
             for ms in [150, 400] {
