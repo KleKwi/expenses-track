@@ -685,7 +685,7 @@ impl Desktop {
                             .id(("metric", kind))
                             .debug_selector(move || format!("metric-{kind}"))
                             .flex_1()
-                            .min_h(px(140.))
+                            .h(px(140.))
                             .flex()
                             .flex_col()
                             .justify_center()
@@ -696,7 +696,7 @@ impl Desktop {
                             .cursor_pointer()
                             .rounded(px(theme::RADIUS))
                             .px(px(22.))
-                            .py(px(20.))
+                            .py(px(10.))
                             .bg(rgb(theme::SURFACE))
                             .text_color(rgb(0xc2cbdb))
                             .caption(self.hints(), label)
@@ -732,7 +732,7 @@ impl Desktop {
                     div()
                         .debug_selector(|| "metric-3".into())
                         .flex_1()
-                        .min_h(px(140.))
+                        .h(px(140.))
                         .flex()
                         .flex_col()
                         .justify_center()
@@ -742,7 +742,7 @@ impl Desktop {
                         .min_w(px(202f32.max(48. + 13. * average.chars().count() as f32)))
                         .rounded(px(theme::RADIUS))
                         .px(px(22.))
-                        .py(px(20.))
+                        .py(px(10.))
                         .bg(rgb(theme::SURFACE))
                         .text_color(rgb(0xc2cbdb))
                         .child("日均净支出")
@@ -883,7 +883,7 @@ impl Desktop {
         }
         let rank =
             block("分类支出排行")
-                .min_h(px(302.))
+                .min_h(px(278.))
                 .children(ranks.into_iter().enumerate().map(|(i, r)| {
                     div()
                         .min_h(px(39.))
@@ -915,7 +915,7 @@ impl Desktop {
                         .child(yuan(r.fen))
                 }));
         let recent = block("最近流水")
-            .min_h(px(302.))
+            .min_h(px(278.))
             .children(m.rows.iter().take(5).map(|e| {
                 let label = transaction_summary(e.merchant.as_deref(), &e.note);
                 div()
@@ -4055,6 +4055,7 @@ mod native_ui {
                     ("metric-3", "total-3"),
                 ] {
                     let card = cx.debug_bounds(metric).unwrap();
+                    assert_eq!(card.size.height, px(140.));
                     let total = cx.debug_bounds(label).unwrap();
                     assert!(
                         card.bottom() <= px(height)
