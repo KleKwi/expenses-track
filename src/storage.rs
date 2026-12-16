@@ -699,6 +699,7 @@ pub struct Matches {
     as_of: Option<String>,
     pub categories: std::collections::BTreeMap<String, i128>,
     pub daily: std::collections::BTreeMap<String, i128>,
+    pub daily_income: std::collections::BTreeMap<String, i128>,
     pub rows: Vec<Row>,
     pub count: usize,
     pub page: usize,
@@ -743,6 +744,9 @@ fn net_expense_by_event_month() {
     next.record("refund", 2000, "餐饮".into(), "2026-12-01".into())
         .unwrap();
     assert_eq!((m.income_count, next.income_count), (1, 0));
+    assert_eq!(m.daily_income["2026-11-01"], 500000);
+    assert!(next.daily_income.is_empty());
+    assert_eq!(next.daily["2026-12-01"], -2000);
     assert_eq!((next.expense, next.income, next.purchases), (-2000, 0, 0));
     let rows = crate::question::breakdown(&next, None);
     assert_eq!((rows[0].tenths, rows[0].count), (None, 0));
@@ -806,6 +810,7 @@ impl Matches {
             "income" => {
                 self.income += fen;
                 self.income_count += 1;
+                *self.daily_income.entry(day).or_default() += fen;
             }
             "transfer" => self.transfers += fen,
             "expense" | "refund" => {

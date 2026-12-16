@@ -1283,6 +1283,7 @@ impl Desktop {
 }
 #[derive(Default)]
 struct SidebarStats {
+    days: std::collections::BTreeMap<String, (i128, i128)>,
     income: i128,
     expense: i128,
     count: usize,
@@ -1303,6 +1304,19 @@ impl From<&expenses_track::storage::Matches> for SidebarStats {
         categories.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         categories.truncate(4);
         Self {
+            days: m
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.day.clone(),
+                        (
+                            m.daily_income.get(&row.day).copied().unwrap_or_default(),
+                            m.daily.get(&row.day).copied().unwrap_or_default(),
+                        ),
+                    )
+                })
+                .collect(),
             income: m.income,
             expense: m.expense,
             count: m.count,
@@ -1952,7 +1966,7 @@ impl Render for Desktop {
                                     let parent = e.clone();
                                     let selected = self.selected_row == Some(index)
                                         || (wide && self.selected_row.is_none() && index == 0);
-                                    div()
+                                    let row = div()
                                         .id(("ledger-line", index))
                                         .child(self.check_row(index, e, cx))
                                         .debug_selector(move || format!("ledger-line-{index}"))
@@ -1981,14 +1995,12 @@ impl Render for Desktop {
                                                 .flex_shrink_0()
                                                 .text_color(rgb(theme::MUTED))
                                                 .text_xs()
-                                                .w(px(78.))
-                                                .child(e.day.clone())
-                                                .children(e.occurred_time.clone().map(|time| {
-                                                    div()
-                                                        .text_sm()
-                                                        .text_color(rgb(theme::MUTED))
-                                                        .child(time)
-                                                })),
+                                                .w(px(64.))
+                                                .child(
+                                                    e.occurred_time
+                                                        .clone()
+                                                        .unwrap_or_else(|| "—".into()),
+                                                ),
                                         )
                                         .child(
                                             div()
@@ -2128,7 +2140,54 @@ impl Render for Desktop {
                                                     theme::SURFACE
                                                 },
                                             )
-                                        })
+                                        });
+                                    // Keep one direct scroll child per transaction for F8/F9 navigation.
+                                    div()
+                                        .when(
+                                            index == 0 || self.rows[index - 1].day != e.day,
+                                            |group| {
+                                                let (income, net) = self.ledger_stats.days[&e.day];
+                                                group.child(
+                                                    div()
+                                                        .debug_selector(move || {
+                                                            format!("ledger-day-{index}")
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .px_4()
+                                                        .min_h(px(36.))
+                                                        .bg(rgb(theme::BG))
+                                                        .text_xs()
+                                                        .text_color(rgb(theme::MUTED))
+                                                        .child(
+                                                            div()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::SEMIBOLD,
+                                                                )
+                                                                .text_color(rgb(theme::INK))
+                                                                .child(e.day.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .flex_wrap()
+                                                                .gap_3()
+                                                                .when(income > 0, |d| {
+                                                                    d.child(format!(
+                                                                        "收入 {}",
+                                                                        yuan(income)
+                                                                    ))
+                                                                })
+                                                                .child(format!(
+                                                                    "净支出 {}",
+                                                                    yuan(net)
+                                                                )),
+                                                        ),
+                                                )
+                                            },
+                                        )
+                                        .child(row)
                                 }));
                             panel
                                 .child(self.bulk_bar(cx))
@@ -4144,6 +4203,11 @@ mod native_ui {
             }
             click(cx, "nav-1");
             view.read_with(cx, |s, _| assert_eq!((s.pages, s.rows.len()), (2, 30)));
+            assert!(cx.debug_bounds("ledger-day-0").is_some());
+            assert!(cx.debug_bounds("ledger-day-1").is_none());
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.ledger_stats.days["2026-01-02"], (0, 3465))
+            });
             for (keys, page, count) in [
                 ("ctrl-pageup f8 ctrl-pagedown", 1, 1),
                 ("ctrl-pagedown", 1, 1),
