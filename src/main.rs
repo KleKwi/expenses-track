@@ -3892,6 +3892,30 @@ mod native_ui {
                     "{width} {last:?} {action:?}"
                 );
             }
+            let (index, target) = view.read_with(cx, |s, _| {
+                let current = s.import_page.preview.as_ref().unwrap().items[0]
+                    .editable_category()
+                    .unwrap();
+                s.catalog
+                    .items
+                    .iter()
+                    .filter(|c| c.active && !c.income)
+                    .enumerate()
+                    .find(|(_, c)| c.name != current)
+                    .map(|(i, c)| (i, c.name.clone()))
+                    .unwrap()
+            });
+            click(cx, "review-category-0");
+            popup_click(cx, "review-category-0", 40., 23. + 32. * index as f32);
+            view.read_with(cx, |s, _| {
+                let p = s.import_page.preview.as_ref().unwrap();
+                assert_eq!(p.items[0].editable_category(), Some(target.as_str()));
+                assert_eq!(
+                    p.batch().unwrap().rows[0].action.as_ref().unwrap().category,
+                    target
+                );
+                assert_eq!(p.totals().count, 2);
+            });
             click(cx, "skip-0");
             click(cx, "skip-1");
             assert!(cx.debug_bounds("review-import").is_none());

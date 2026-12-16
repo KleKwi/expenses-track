@@ -92,6 +92,9 @@ pub struct Preview {
     revision: i64,
 }
 impl Preview {
+    pub fn batch_id(&self) -> &str {
+        &self.id
+    }
     pub fn choose(&mut self, index: usize, keep: bool) -> Result<()> {
         let item = self.items.get_mut(index).ok_or("无效行")?;
         if keep && !matches!(item.status, Status::New | Status::Possible | Status::Manual) {

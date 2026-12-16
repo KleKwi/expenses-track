@@ -71,6 +71,7 @@ pub(super) struct ImportPage {
     confirm: bool,
     replacing: bool,
     cursor: Option<usize>,
+    category_menu: Option<(String, usize)>,
     from_recent: bool,
     batch_cursor: Option<usize>,
     batch_scroll: ScrollHandle,
@@ -703,6 +704,12 @@ impl Desktop {
         }
     }
     pub(super) fn review_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.import_page.category_menu.take().is_some() {
+            cx.notify();
+            if key == "escape" {
+                return;
+            }
+        }
         let page = &mut self.import_page;
         if self.busy
             || self.uncertain
@@ -1231,7 +1238,96 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                                             &e.day,
                                             e.occurred_time.as_deref().unwrap_or(""),
                                         ))
-                                        .child(col(1.).truncate().child(e.category.clone()))
+                                        .child(if let Some(current) = item.editable_category() {
+                                            let income = e.income;
+                                            let names: Vec<String> = s
+                                                .catalog
+                                                .items
+                                                .iter()
+                                                .filter(|cat| cat.active && cat.income == income)
+                                                .map(|cat| cat.name.clone())
+                                                .collect();
+                                            let id = p.batch_id().to_owned();
+                                            let token = id.clone();
+                                            let open = s.import_page.category_menu.as_ref()
+                                                == Some(&(id.clone(), i));
+                                            if let Some(index) =
+                                                names.iter().position(|name| name == current)
+                                            {
+                                                let select = gpui_widgets::Select::new(
+                                                    ("review-category", i),
+                                                    names.clone(),
+                                                    index,
+                                                )
+                                                .open(open)
+                                                .on_open_change(cx.listener(
+                                                    move |s, b: &bool, _, cx| {
+                                                        let page = &mut s.import_page;
+                                                        if page
+                                                            .preview
+                                                            .as_ref()
+                                                            .is_none_or(|p| p.batch_id() != token)
+                                                        {
+                                                            return;
+                                                        }
+                                                        if *b {
+                                                            page.category_menu =
+                                                                Some((token.clone(), i));
+                                                        } else if page
+                                                            .category_menu
+                                                            .as_ref()
+                                                            .is_some_and(|(_, row)| *row == i)
+                                                        {
+                                                            page.category_menu = None;
+                                                        }
+                                                        cx.notify()
+                                                    },
+                                                ))
+                                                .on_select(cx.listener(
+                                                    move |s, n: &usize, _, cx| {
+                                                        let page = &mut s.import_page;
+                                                        if s.busy
+                                                            || s.uncertain
+                                                            || page.route() != "preview"
+                                                            || page.loading.0.is_some()
+                                                        {
+                                                            return;
+                                                        }
+                                                        if let Some(name) = names.get(*n)
+                                                            && s.catalog.items.iter().any(|cat| {
+                                                                cat.active
+                                                                    && cat.name == *name
+                                                                    && cat.income == income
+                                                            })
+                                                            && let Some(p) = page
+                                                                .preview
+                                                                .as_mut()
+                                                                .filter(|p| p.batch_id() == id)
+                                                            && let Some(item) = p.items.get_mut(i)
+                                                        {
+                                                            if let Err(error) =
+                                                                item.set_category(name)
+                                                            {
+                                                                page.message = error;
+                                                            }
+                                                            page.category_menu = None;
+                                                            cx.notify();
+                                                        }
+                                                    },
+                                                ));
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .debug_selector(move || {
+                                                        format!("review-category-{i}")
+                                                    })
+                                                    .child(select)
+                                            } else {
+                                                col(1.).truncate().child(current.to_owned())
+                                            }
+                                        } else {
+                                            col(1.).truncate().child(e.category.clone())
+                                        })
                                         .child(
                                             col(1.)
                                                 .text_color(rgb(tone))
