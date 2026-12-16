@@ -708,6 +708,7 @@ pub struct Matches {
     pub gross_expense: i128,
     pub refunds: i128,
     pub transfers: i128,
+    pub income_count: usize,
     pub purchases: usize,
     pub refund_count: usize,
 }
@@ -741,6 +742,7 @@ fn net_expense_by_event_month() {
     let mut next = Matches::default();
     next.record("refund", 2000, "餐饮".into(), "2026-12-01".into())
         .unwrap();
+    assert_eq!((m.income_count, next.income_count), (1, 0));
     assert_eq!((next.expense, next.income, next.purchases), (-2000, 0, 0));
     let rows = crate::question::breakdown(&next, None);
     assert_eq!((rows[0].tenths, rows[0].count), (None, 0));
@@ -801,7 +803,10 @@ impl Matches {
     ) -> rusqlite::Result<()> {
         let fen = i128::from(amount);
         match kind {
-            "income" => self.income += fen,
+            "income" => {
+                self.income += fen;
+                self.income_count += 1;
+            }
             "transfer" => self.transfers += fen,
             "expense" | "refund" => {
                 let count = self.category_counts.entry(category.clone()).or_default();

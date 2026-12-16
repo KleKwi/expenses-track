@@ -639,10 +639,33 @@ impl Desktop {
             return panel.child(div().p_6().child("本月暂无流水，点击「记一笔」开始记录"));
         }
 
+        let balance = m.income - m.expense;
+        let rate = if m.income > 0 {
+            let rounded = (balance.unsigned_abs() * 1000 + m.income as u128 / 2) / m.income as u128;
+            format!(
+                "结余率 {}{}.{}%",
+                if balance < 0 && rounded > 0 {
+                    "−"
+                } else {
+                    ""
+                },
+                rounded / 10,
+                rounded % 10
+            )
+        } else {
+            "结余率 —".to_string()
+        };
+        let detail = |s: String| {
+            div()
+                .text_xs()
+                .text_color(rgb(theme::MUTED))
+                .whitespace_nowrap()
+                .child(s)
+        };
         let (average, period) = m
             .daily_average()
-            .map(|(v, d)| (yuan(v), format!("日均净支出 · {d} 天")))
-            .unwrap_or_else(|| ("—".into(), "日均净支出 · 尚未开始".into()));
+            .map(|(v, d)| (yuan(v), format!("按 {d} 天计算")))
+            .unwrap_or_else(|| ("—".into(), "本月尚未开始".into()));
         panel = panel.child(
             div()
                 .flex()
@@ -662,17 +685,18 @@ impl Desktop {
                             .id(("metric", kind))
                             .debug_selector(move || format!("metric-{kind}"))
                             .flex_1()
-                            .min_h(px(122.))
+                            .min_h(px(140.))
                             .flex()
                             .flex_col()
                             .justify_center()
-                            .gap_2()
+                            .gap(px(10.))
                             .border_1()
                             .border_color(rgb(theme::LINE))
                             .min_w(px(48. + 13. * amount.chars().count() as f32))
                             .cursor_pointer()
                             .rounded(px(theme::RADIUS))
-                            .p_4()
+                            .px(px(22.))
+                            .py(px(20.))
                             .bg(rgb(theme::SURFACE))
                             .text_color(rgb(0xc2cbdb))
                             .caption(self.hints(), label)
@@ -686,13 +710,20 @@ impl Desktop {
                                     }))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(px(if amount.chars().count() <= 10 {
-                                        28.
+                                        33.
                                     } else {
                                         20.
                                     }))
                                     .whitespace_nowrap()
                                     .child(amount),
                             )
+                            .child(detail(match kind {
+                                0 => rate.clone(),
+                                2 => format!("收入 {} 笔", m.income_count),
+                                _ => {
+                                    format!("支出 {} 笔 · 退款 {} 笔", m.purchases, m.refund_count)
+                                }
+                            }))
                             .on_click(cx.listener(move |s, _, _, cx| s.open_metric(kind, cx)))
                             .apply(|el| crate::motion::feedback(el, theme::SURFACE))
                     }),
@@ -701,24 +732,25 @@ impl Desktop {
                     div()
                         .debug_selector(|| "metric-3".into())
                         .flex_1()
-                        .min_h(px(122.))
+                        .min_h(px(140.))
                         .flex()
                         .flex_col()
                         .justify_center()
-                        .gap_2()
+                        .gap(px(10.))
                         .border_1()
                         .border_color(rgb(theme::LINE))
                         .min_w(px(202f32.max(48. + 13. * average.chars().count() as f32)))
                         .rounded(px(theme::RADIUS))
-                        .p_4()
+                        .px(px(22.))
+                        .py(px(20.))
                         .bg(rgb(theme::SURFACE))
                         .text_color(rgb(0xc2cbdb))
-                        .child(period)
+                        .child("日均净支出")
                         .child(
                             div()
                                 .debug_selector(|| "total-3".into())
                                 .text_size(px(if average.chars().count() <= 10 {
-                                    28.
+                                    33.
                                 } else {
                                     20.
                                 }))
@@ -726,7 +758,8 @@ impl Desktop {
                                 .whitespace_nowrap()
                                 .text_color(rgb(theme::INK))
                                 .child(average),
-                        ),
+                        )
+                        .child(detail(period)),
                 ),
         );
         let ranks = expenses_track::question::breakdown(m, None);
