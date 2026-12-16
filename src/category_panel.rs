@@ -232,7 +232,7 @@ impl Desktop {
         }
         cx.notify();
     }
-    pub(super) fn category_panel(&self, e: &Editor, cx: &mut Context<Self>) -> Div {
+    pub(super) fn category_panel(&self, e: &Editor, cx: &Context<Self>) -> Div {
         let direction = if e.income { "收入" } else { "支出" };
         use crate::KeyTip;
         let row = || div().flex().flex_wrap().items_center().gap_3();

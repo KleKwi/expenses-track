@@ -221,6 +221,18 @@ impl Desktop {
         if self.busy {
             return Ok(());
         }
+        if matches!(
+            id,
+            "prefs-home" | "prefs-models" | "categories" | "data-panel"
+        ) && matches!(self.settings.route(), "categories" | "backup")
+        {
+            if (id == "categories" && self.settings.route() == "categories")
+                || (id == "data-panel" && self.settings.route() == "backup")
+            {
+                return Ok(());
+            }
+            self.settings.reset();
+        }
         if matches!(self.settings.stage, Stage::Edit) {
             match id {
                 "prefs-home" | "prefs-models" | "prefs-service" => {
@@ -363,15 +375,81 @@ impl Desktop {
                     .unwrap_or_else(|| "AI 服务 · 已关闭".into()),
             ),
         );
+        let rail = || {
+            settings_card()
+                .when(wide, |d| d.w(px(232.)).flex_shrink_0())
+                .child(heading("偏好设置"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .when(wide, |d| d.flex_col())
+                        .when(!wide, |d| d.flex_wrap().items_center())
+                        .child(
+                            action("prefs-home", "账本与数据　›")
+                                .when(wide, |d| d.w_full())
+                                .when(a.route() == "preferences", |d| d.bg(rgb(theme::SELECTED))),
+                        )
+                        .child(
+                            action("categories", "分类管理 Ctrl+G")
+                                .when(a.route() == "categories", |d| d.bg(rgb(theme::SELECTED)))
+                                .when(wide, |d| d.w_full()),
+                        )
+                        .child(
+                            action("prefs-models", "AI 模型服务　›")
+                                .when(wide, |d| d.w_full())
+                                .when(a.route() == "models", |d| d.bg(rgb(theme::SELECTED))),
+                        )
+                        .child(
+                            action("data-panel", "备份与恢复 Ctrl+B")
+                                .when(a.route() == "backup", |d| d.bg(rgb(theme::SELECTED)))
+                                .when(wide, |d| d.w_full()),
+                        ),
+                )
+                .child(
+                    row()
+                        .border_t_1()
+                        .border_color(rgb(theme::LINE))
+                        .pt_3()
+                        .when(wide, |d| d.mt_6())
+                        .child(div().size(px(9.)).rounded_full().bg(rgb(0x4dd0b8)))
+                        .child("本机存储")
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child("账本可离线使用"),
+                        ),
+                )
+        };
+        let layout = |content: Div| {
+            div()
+                .flex()
+                .gap(px(18.))
+                .when(wide, |d| d.items_start())
+                .when(!wide, |d| d.flex_col())
+                .child(rail())
+                .child(content.when(wide, |d| d.flex_1().min_w_0()))
+        };
+        let item = |title: &'static str, desc: &'static str| {
+            row()
+                .min_h(px(70.))
+                .border_t_1()
+                .border_color(rgb(theme::LINE))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(title)
+                        .child(div().text_sm().text_color(rgb(theme::MUTED)).child(desc)),
+                )
+        };
         match &a.stage {
-            Stage::Categories(editor) => self.category_panel(editor, cx),
-            Stage::Data => settings_card()
-                .child(heading("备份与恢复"))
-                .child(notice().child("账本备份 · 未加密，包含交易、分类及导入历史，不包含 AI 密钥。请选择可信的本地目录。"))
-                .child(actions()
-                    .child(action("data-save", "选择目录并备份 Ctrl+S"))
-                    .child(action("data-open", "检查备份文件 Ctrl+O"))
-                    .child(action("config-back", "返回 Esc"))),
+Stage::Categories(editor)=>{let categories=self.category_panel(editor,cx);if editor.route()=="categories" {layout(categories)} else {categories}},
+Stage::Data=>layout(settings_card().child(heading("本地备份"))
+.child(notice().child("备份未加密，包含账单、分类及导入历史，不包含 AI 密钥。"))
+.child(item("创建完整备份","请选择可信的本地目录。").child(action("data-save","选择目录并备份 Ctrl+S")))
+.child(item("从备份恢复","覆盖前先创建安全副本，创建失败则停止恢复。").child(action("data-open","检查备份文件 Ctrl+O")))
+.child(actions().child(action("config-back","返回 Esc")))),
             Stage::Replace(path, info, _, safe) => settings_card()
                 .child(heading("确认恢复账本"))
                 .child(format!("备份：{}", path.display()))
@@ -382,24 +460,7 @@ impl Desktop {
                     .child(action("data-replace", "确认整本替换"))
                     .child(action("data-cancel", "取消恢复 Esc"))),
             Stage::Edit => {
-                let rail = settings_card()
-                    .when(wide, |d| d.w(px(232.)).flex_shrink_0())
-                    .child(heading("偏好设置"))
-                    .child(
-                        div().flex().gap_2().when(wide, |d| d.flex_col()).when(!wide, |d| d.flex_wrap().items_center())
-                            .child(action("prefs-home","账本与数据　›").when(wide,|d|d.w_full()).when(!a.models,|d|d.bg(rgb(theme::SELECTED))))
-.child(action("categories", "分类管理 Ctrl+G").when(wide, |d| d.w_full()))
-                            .child(action("prefs-models","AI 模型服务　›").when(wide,|d|d.w_full()).when(a.models,|d|d.bg(rgb(theme::SELECTED))))
-.child(action("data-panel", "备份与恢复 Ctrl+B").when(wide, |d| d.w_full()))
-                            ,
-                    )
-                    .child(
-                        row().border_t_1().border_color(rgb(theme::LINE)).pt_3()
-                            .when(wide, |d| d.mt_6())
-                            .child(div().size(px(9.)).rounded_full().bg(rgb(0x4dd0b8)))
-                            .child("本机存储")
-                            .child(div().text_sm().text_color(rgb(theme::MUTED)).child("账本可离线使用")),
-                    );
+
                 let field = |label: &'static str, key: &'static str| {
                     div().text_color(rgb(theme::MUTED)).child(label).tip(self.hints(), key)
                 };
@@ -425,12 +486,7 @@ impl Desktop {
                         .child(action("config-load", "读取已保存配置"))
                         .child(action("config-off", "关闭 AI"))
                         .child(action("config-remove", "清除凭据").text_color(rgb(theme::ERROR))));
-                div().flex().gap(px(18.))
-                    .when(wide, |d| d.items_start())
-                    .when(!wide, |d| d.flex_col())
-                    .child(rail)
-                    .child(if a.models {service} else {
-let item=|title:&'static str,desc:&'static str|row().min_h(px(70.)).border_t_1().border_color(rgb(theme::LINE)).child(div().flex_1().child(title).child(div().text_sm().text_color(rgb(theme::MUTED)).child(desc)));
+layout(if a.models {div().flex().flex_col().gap(px(18.)).child(service).child(settings_card().child(heading("数据权限")).child(item("账单解读","每次发送前核对数据范围，不自动上传账单。").child("逐次确认")).child(item("快速唤起","打开智能助手").child("Ctrl + 3")))} else {
 let group=|title:&'static str|settings_card().gap_0().child(heading(title).pb_3());
 div().flex().flex_col().gap(px(18.)).when(wide,|d|d.flex_1())
 .child(group("账本信息").debug_selector(||"prefs-info".into()).child(item("当前账本","账本数据保存在这台电脑上").child("小账本")).child(item("记账币种","金额精确到分").child("人民币　CNY")).child(item("分类管理","维护分类名称与启用状态").child(action("prefs-categories","管理分类　›"))))

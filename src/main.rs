@@ -3013,6 +3013,22 @@ mod native_ui {
         })
     }
     #[test]
+    fn settings_sections_keep_rail_except_during_edits() {
+        with_window(|_, _, cx| {
+            click(cx, "nav-4");
+            click(cx, "prefs-data");
+            assert!(cx.debug_bounds("data-save").is_some());
+            click(cx, "categories");
+            click(cx, "toggle0");
+            assert!(cx.debug_bounds("prefs-home").is_none());
+            click(cx, "cat-back");
+            click(cx, "prefs-models");
+            assert!(cx.debug_bounds("config-switch").is_some());
+            click(cx, "prefs-home");
+            assert!(cx.debug_bounds("prefs-info").is_some());
+        });
+    }
+    #[test]
     fn settings_category_toggle() {
         with_window(|w, view, cx| {
             click(cx, "nav-4");
