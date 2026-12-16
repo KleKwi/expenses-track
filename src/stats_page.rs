@@ -4,6 +4,7 @@ use expenses_track::storage::statistics::{Period, Report};
 pub(super) struct Stats {
     pub message: String,
     epoch: u64,
+    selection: Option<(Filter, i128)>,
     editing: bool,
     dates: [Option<(i32, u32, u32)>; 2],
     months: [Option<(i32, u32)>; 2],
@@ -133,6 +134,7 @@ fn change(now: i128, prior: i128) -> String {
 impl Desktop {
     pub(super) fn load_stats(&mut self, cx: &mut Context<Self>) {
         let s = &mut self.stats;
+        s.selection = None;
         s.epoch += 1;
         let epoch = s.epoch;
         s.data = None;
@@ -307,7 +309,7 @@ impl Desktop {
             .min_h_0()
             .overflow_y_scroll();
         let Some(r) = &s.data else {
-            return body.child(tabs);
+            return body.child(tabs).into_any_element();
         };
         let m = &r.totals;
         let b = &r.comparison;
@@ -479,10 +481,47 @@ impl Desktop {
                 .text_color(rgb(theme::MUTED))
                 .child("本期暂无支出或退款")
         };
+        let selectable =
+            |i: usize, category: Option<String>, merchant: Option<String>, amount: i128| {
+                let label = category
+                    .clone()
+                    .or_else(|| merchant.clone())
+                    .unwrap_or_else(|| "未填写商户".into());
+                let filter = Filter {
+                    start: Some(r.current.start.clone()),
+                    end: Some(r.current.end.clone()),
+                    income: Some(false),
+                    merchant: if category.is_none() {
+                        Some(merchant.unwrap_or_default())
+                    } else {
+                        None
+                    },
+                    category,
+                    ..Default::default()
+                };
+                let id = if filter.category.is_some() {
+                    "stats-cat"
+                } else {
+                    "stats-shop"
+                };
+                let epoch = s.epoch;
+                row()
+                    .id((id, i))
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("查看{}净支出{}", label, yuan(amount)))
+                    .cursor_pointer()
+                    .hover(|el| el.bg(rgb(theme::SELECTED)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.stats.epoch == epoch {
+                            this.stats.selection = Some((filter.clone(), amount));
+                            cx.notify()
+                        }
+                    }))
+            };
         let mut legend = list("stats-categories");
         for (i, (cat, v)) in cats.iter().enumerate() {
             legend = legend.child(
-                row()
+                selectable(i, Some((*cat).clone()), None, *v)
                     .child(div().size(px(9.)).rounded_full().bg(rgb(charts::color(i))))
                     .child(name((*cat).clone()))
                     .child(yuan(*v))
@@ -492,7 +531,8 @@ impl Desktop {
                             .text_right()
                             .text_color(rgb(theme::MUTED))
                             .child(share(*v, total)),
-                    ),
+                    )
+                    .child("›"),
             );
         }
         let mut category = panel(
@@ -540,14 +580,15 @@ impl Desktop {
         let mut merchants = list("stats-merchants");
         for (i, (key, v)) in ranked(&r.merchants).into_iter().enumerate().take(6) {
             merchants = merchants.child(
-                row()
+                selectable(i, None, key.clone(), v)
                     .child(
                         div()
                             .text_color(rgb(theme::BRAND))
                             .child(format!("{:02}", i + 1)),
                     )
                     .child(name(key.clone().unwrap_or_else(|| "未填写商户".into())))
-                    .child(yuan(v)),
+                    .child(yuan(v))
+                    .child("›"),
             );
         }
         if r.merchants.is_empty() {
@@ -564,6 +605,66 @@ impl Desktop {
                 .child(category)
                 .child(merchant),
         );
-        body
+        let mut panel = div().flex().flex_col().flex_1().min_h_0().child(body);
+        if let Some((filter, amount)) = &s.selection {
+            let label = filter
+                .category
+                .as_ref()
+                .or(filter.merchant.as_ref())
+                .filter(|v| !v.is_empty())
+                .map(String::as_str)
+                .unwrap_or("未填写商户");
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_3()
+                    .bg(rgb(theme::SELECTED))
+                    .child(div().flex_1().min_w_0().truncate().child(format!(
+                        "{} · {} — {}",
+                        label, r.current.start, r.current.end
+                    )))
+                    .child(format!("净支出 {}", yuan(*amount)))
+                    .child(
+                        div()
+                            .id("stats-close")
+                            .role(gpui::Role::Button)
+                            .aria_label("关闭")
+                            .cursor_pointer()
+                            .child("关闭")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.stats.selection = None;
+                                cx.notify()
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("stats-open")
+                            .role(gpui::Role::Button)
+                            .aria_label("查看账单")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(theme::PRIMARY))
+                            .child("查看账单 →")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.busy
+                                    || this.draft.is_some()
+                                    || this.worker.is_none()
+                                    || this.page != Page::Statistics
+                                {
+                                    return;
+                                }
+                                if let Some((filter, _)) = this.stats.selection.take() {
+                                    this.apply_answer_filter(filter, cx);
+                                    this.navigate(Page::Ledger, cx)
+                                }
+                            })),
+                    ),
+            );
+        }
+        panel.into_any_element()
     }
 }

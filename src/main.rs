@@ -1155,6 +1155,22 @@ impl Desktop {
             .flex_wrap()
             .items_center()
             .gap_2()
+            .when_some(self.applied.merchant.as_ref(), |el, m| {
+                el.child(
+                    div()
+                        .max_w(px(240.))
+                        .truncate()
+                        .text_color(rgb(theme::BRAND))
+                        .child(format!(
+                            "精确商户：{}（重新查询解除）",
+                            if m.is_empty() {
+                                "未填写"
+                            } else {
+                                m.as_str()
+                            }
+                        )),
+                )
+            })
             .child("商户/备注")
             .tip(self.hints(), "Ctrl+F")
             .child(
