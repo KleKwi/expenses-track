@@ -337,7 +337,20 @@ impl Desktop {
     pub(super) fn settings_panel(&self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.settings;
         let action = |id: &'static str, label: &'static str| {
+            let selected = matches!(
+                (id, a.route()),
+                ("prefs-home", "preferences")
+                    | ("categories", "categories")
+                    | ("prefs-models", "models")
+                    | ("data-panel", "backup")
+            );
             button(self.hints(), id, label)
+                .when(selected, |d| {
+                    d.border_color(rgb(theme::BRAND))
+                        .text_color(rgb(theme::BRAND))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .aria_label(format!("当前偏好：{label}"))
+                })
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if let Err(e) = s.configure(id, cx) {
                         s.settings.message = e.into()
@@ -347,7 +360,9 @@ impl Desktop {
                 .apply(|el| {
                     crate::motion::feedback(
                         el,
-                        if id == "config-review" {
+                        if selected {
+                            theme::SELECTED
+                        } else if id == "config-review" {
                             theme::PRIMARY
                         } else {
                             theme::NAV
@@ -385,25 +400,11 @@ impl Desktop {
                         .gap_2()
                         .when(wide, |d| d.flex_col())
                         .when(!wide, |d| d.flex_wrap().items_center())
+                        .child(action("prefs-home", "账本与数据　›").when(wide, |d| d.w_full()))
+                        .child(action("categories", "分类管理 Ctrl+G").when(wide, |d| d.w_full()))
+                        .child(action("prefs-models", "AI 模型服务　›").when(wide, |d| d.w_full()))
                         .child(
-                            action("prefs-home", "账本与数据　›")
-                                .when(wide, |d| d.w_full())
-                                .when(a.route() == "preferences", |d| d.bg(rgb(theme::SELECTED))),
-                        )
-                        .child(
-                            action("categories", "分类管理 Ctrl+G")
-                                .when(a.route() == "categories", |d| d.bg(rgb(theme::SELECTED)))
-                                .when(wide, |d| d.w_full()),
-                        )
-                        .child(
-                            action("prefs-models", "AI 模型服务　›")
-                                .when(wide, |d| d.w_full())
-                                .when(a.route() == "models", |d| d.bg(rgb(theme::SELECTED))),
-                        )
-                        .child(
-                            action("data-panel", "备份与恢复 Ctrl+B")
-                                .when(a.route() == "backup", |d| d.bg(rgb(theme::SELECTED)))
-                                .when(wide, |d| d.w_full()),
+                            action("data-panel", "备份与恢复 Ctrl+B").when(wide, |d| d.w_full()),
                         ),
                 )
                 .child(
