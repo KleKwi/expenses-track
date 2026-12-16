@@ -347,6 +347,13 @@ impl Desktop {
                     | ("data-panel", "backup")
             );
             button(self.hints(), id, label)
+                .when(
+                    matches!(
+                        id,
+                        "prefs-home" | "categories" | "prefs-models" | "data-panel"
+                    ),
+                    |d| d.flex().items_center().justify_between().gap_3().child("›"),
+                )
                 .when(selected, |d| {
                     d.border_color(rgb(theme::BRAND))
                         .text_color(rgb(theme::BRAND))
@@ -414,11 +421,15 @@ impl Desktop {
                         .gap_2()
                         .when(wide, |d| d.flex_col())
                         .when(!wide, |d| d.flex_wrap().items_center())
-                        .child(action("prefs-home", "账本与数据　›").when(wide, |d| d.w_full()))
-                        .child(action("categories", "分类管理 Ctrl+G").when(wide, |d| d.w_full()))
-                        .child(action("prefs-models", "AI 模型服务　›").when(wide, |d| d.w_full()))
-                        .child(
-                            action("data-panel", "备份与恢复 Ctrl+B").when(wide, |d| d.w_full()),
+                        .children(
+                            [
+                                ("prefs-home", "账本与数据"),
+                                ("categories", "分类管理 Ctrl+G"),
+                                ("prefs-models", "AI 模型服务"),
+                                ("data-panel", "备份与恢复 Ctrl+B"),
+                            ]
+                            .into_iter()
+                            .map(|(id, label)| action(id, label).when(wide, |d| d.w_full())),
                         ),
                 )
                 .child(
