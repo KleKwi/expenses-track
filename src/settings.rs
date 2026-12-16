@@ -36,7 +36,7 @@ pub(super) struct Settings {
     models: bool,
     pub message: String,
 }
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 impl Settings {
     pub(super) fn simulate_testing(&mut self) -> std::sync::Weak<()> {
         let token = Arc::new(());
