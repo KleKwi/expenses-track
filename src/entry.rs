@@ -215,6 +215,16 @@ impl Desktop {
                     cx.stop_propagation();
                     return;
                 }
+                if s.bulk.trash.open {
+                    if key == "escape" && !s.busy {
+                        o.update(cx, |s, cx| {
+                            s.bulk.trash.close();
+                            cx.notify()
+                        });
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if s.overlays.outgoing.is_some() && s.draft.is_none() {
                     cx.stop_propagation();
                     return;

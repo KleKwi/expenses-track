@@ -3,6 +3,7 @@ mod bulk;
 mod charts;
 mod composer;
 mod motion;
+mod trash;
 trait ApplyMotion: IntoElement + Sized {
     fn apply<T: IntoElement>(self, f: impl FnOnce(Self) -> T) -> T {
         f(self)
@@ -392,7 +393,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let saving = write.is_some();
-        let bulk = matches!(write, Some(Change::Bulk { .. }));
+        let restoring = matches!(write, Some(Change::RestoreDeleted { .. }));
+        let bulk = restoring || matches!(write, Some(Change::Bulk { .. }));
         let deleting = matches!(
             write,
             Some(
@@ -489,7 +491,9 @@ impl Desktop {
                             this.finish_saved_draft();
                             this.page = Page::Ledger;
                         }
-                        let prefix = if deleting {
+                        let prefix = if restoring {
+                            "已恢复 · "
+                        } else if deleting {
                             "已删除 · "
                         } else if saving {
                             "已保存 · "
@@ -507,6 +511,9 @@ impl Desktop {
                                 yuan(result.expense)
                             )
                         };
+                    }
+                    Ok(Err(Failure::RefundConstraint)) if restoring => {
+                        this.status = "未恢复：请一并选择原支出，核对分类及累计退款金额".into();
                     }
                     Ok(Err(Failure::RefundConstraint)) if bulk => {
                         this.status = "未修改任何账单：请一并选择原支出和关联退款".into();
@@ -1836,6 +1843,10 @@ impl Render for Desktop {
                                 )
                         },
                     )
+                    .when(
+                        !self.probe && self.page == Page::Ledger && self.rows.is_empty(),
+                        |p| p.child(self.trash_entry(cx)),
+                    )
                     .when(self.probe && self.page == Page::Ledger, |panel| {
                         panel.child(
                             uniform_list("sample-list", SAMPLE_SIZE, |range, _, _| {
@@ -1861,43 +1872,46 @@ impl Render for Desktop {
                     })
                     .opacity(alpha),
             )
-            .when(!self.preview() && self.draft.is_none(), |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .left(px(if compact { 10. } else { 24. }))
-                        .bottom(px(if window.viewport_size().height < px(600.) {
-                            16.
-                        } else {
-                            82.
-                        }))
-                        .w(px(if compact { 108. } else { theme::SIDEBAR - 48. }))
-                        .h(px(46.))
-                        .id("assistant-launch")
-                        .on_mouse_down(gpui::MouseButton::Left, |_, w, _| w.prevent_default())
-                        .debug_selector(|| "nav-2".into())
-                        .role(gpui::Role::Button)
-                        .aria_label("AI 助手")
-                        .aria_keyshortcuts("Control+3")
-                        .rounded(px(24.))
-                        .bg(rgb(0x304f9b))
-                        .border_1()
-                        .border_color(rgb(0x557eda))
-                        .text_color(rgb(theme::ON_PRIMARY))
-                        .shadow_lg()
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("✦  AI 助手")
-                        .tip(self.hints(), "Ctrl+3")
-                        .on_click(cx.listener(|s, _, w, cx| s.toggle_assistant(w, cx)))
-                        .apply(|el| {
-                            motion::button("launch-motion", el, 0x304f9b, 0x355aab, 0x243665)
-                        }),
-                )
-            })
+            .when(
+                !self.preview() && self.draft.is_none() && !self.bulk.trash.open,
+                |root| {
+                    root.child(
+                        div()
+                            .absolute()
+                            .left(px(if compact { 10. } else { 24. }))
+                            .bottom(px(if window.viewport_size().height < px(600.) {
+                                16.
+                            } else {
+                                82.
+                            }))
+                            .w(px(if compact { 108. } else { theme::SIDEBAR - 48. }))
+                            .h(px(46.))
+                            .id("assistant-launch")
+                            .on_mouse_down(gpui::MouseButton::Left, |_, w, _| w.prevent_default())
+                            .debug_selector(|| "nav-2".into())
+                            .role(gpui::Role::Button)
+                            .aria_label("AI 助手")
+                            .aria_keyshortcuts("Control+3")
+                            .rounded(px(24.))
+                            .bg(rgb(0x304f9b))
+                            .border_1()
+                            .border_color(rgb(0x557eda))
+                            .text_color(rgb(theme::ON_PRIMARY))
+                            .shadow_lg()
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("✦  AI 助手")
+                            .tip(self.hints(), "Ctrl+3")
+                            .on_click(cx.listener(|s, _, w, cx| s.toggle_assistant(w, cx)))
+                            .apply(|el| {
+                                motion::button("launch-motion", el, 0x304f9b, 0x355aab, 0x243665)
+                            }),
+                    )
+                },
+            )
             .when(assistant_open || assistant_moving, |root| {
                 root.child(
                     div()
@@ -1980,6 +1994,9 @@ impl Render for Desktop {
                             p.child(div().absolute().inset_0().occlude())
                         }),
                 )
+            })
+            .when(self.bulk.trash.open, |root| {
+                root.child(self.trash_panel(cx))
             })
             .when_some(
                 self.draft.as_ref().or(self.overlays.outgoing.as_ref()),
@@ -3767,6 +3784,16 @@ mod native_ui {
             click(cx, "bulk-confirm");
             assert_eq!(read().count, 0);
             view.read_with(cx, |s, _| assert!(s.rows.is_empty()));
+            click(cx, "trash-open");
+            click(cx, "trash-row-0");
+            click(cx, "trash-next");
+            click(cx, "trash-row-0");
+            click(cx, "trash-restore");
+            assert_eq!(read().count, 2);
+            click(cx, "trash-all");
+            click(cx, "trash-restore");
+            assert_eq!(read().count, 31);
+            click(cx, "trash-close");
         });
     }
     #[test]

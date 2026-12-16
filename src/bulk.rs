@@ -2,7 +2,8 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct Selection {
-    revision: i64,
+    pub(super) trash: trash::Trash,
+    pub(super) revision: i64,
     filter: Filter,
     targets: BTreeMap<String, Option<bool>>,
     picked: BTreeSet<String>,
@@ -23,6 +24,7 @@ impl Selection {
         if self.revision != m.revision || self.filter != filter || self.targets != m.targets {
             self.clear()
         }
+        self.trash.refresh(std::mem::take(&mut m.deleted));
         self.amounts = std::mem::take(&mut m.ordered_amounts);
         self.filter = filter;
         self.revision = m.revision;
@@ -100,7 +102,7 @@ impl Desktop {
             cx.notify();
         }
     }
-    fn bulk_ready(&self) -> bool {
+    pub(super) fn bulk_ready(&self) -> bool {
         !self.busy
             && !self.uncertain
             && self.worker.is_some()
@@ -158,6 +160,7 @@ impl Desktop {
         );
     }
     pub(super) fn bulk_bar(&self, cx: &mut Context<Self>) -> Div {
+        let trash = self.trash_entry(cx).into_any_element();
         let count = self.bulk.picked.len();
         let direction = self.bulk.direction();
         let total = self.bulk.targets.len();
@@ -239,6 +242,7 @@ impl Desktop {
                     ),
             ),
             Mode::Idle => bar
+                .child(trash)
                 .child(action(
                     "bulk-all",
                     format!("全选筛选结果（{total}）"),
