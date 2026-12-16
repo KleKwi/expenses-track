@@ -1511,6 +1511,7 @@ impl SidebarStats {
 }
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_import_home(cx);
         let root_focus = self
             .keys
             .root

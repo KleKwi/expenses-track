@@ -63,6 +63,8 @@ fn canceled_preview_cannot_replace_a_newer_selection() {
 }
 #[derive(Default)]
 pub(super) struct ImportPage {
+    overview: Option<Result<expenses_track::storage::ImportOverview, ()>>,
+    overview_token: Option<Arc<()>>,
     pub message: String,
     pub(super) export: Option<crate::export_page::Export>,
     pub(super) preview: Option<Preview>,
@@ -136,6 +138,46 @@ impl Desktop {
             .bg(rgb(theme::SELECTED))
             .text_color(rgb(theme::BRAND))
             .caption(self.hints(), label)
+    }
+    pub(super) fn sync_import_home(&mut self, cx: &mut Context<Self>) {
+        let p = &mut self.import_page;
+        if self.page != super::Page::Import
+            || self.busy
+            || p.route() != "import"
+            || p.loading.0.is_some()
+        {
+            p.overview = None;
+            p.overview_token = None;
+            return;
+        }
+        if p.overview.is_some() || p.overview_token.is_some() {
+            return;
+        }
+        let Some(worker) = &self.worker else { return };
+        let Ok(rx) = worker.import_overview() else {
+            p.overview = Some(Err(()));
+            return;
+        };
+        let token = Arc::new(());
+        p.overview_token = Some(token.clone());
+        let task = cx
+            .background_executor()
+            .spawn(async move { rx.recv().ok().and_then(Result::ok).ok_or(()) });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |s, cx| {
+                let p = &mut s.import_page;
+                if p.overview_token
+                    .as_ref()
+                    .is_some_and(|t| Arc::ptr_eq(t, &token))
+                {
+                    p.overview_token = None;
+                    p.overview = Some(result);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
     fn fetch_history<T: Send + 'static>(
         &mut self,
@@ -855,39 +897,59 @@ impl Desktop {
                             div()
                                 .text_sm()
                                 .text_color(rgb(theme::MUTED))
-                                .child("文件仅在本机解析，确认后才会写入账本。"),
+                                .child("微信支付 XLSX · 支付宝 CSV · 账本流水 CSV / XLSX"),
                         )
-                        .child(div().mt_2().flex().child(pick)),
+                        .child(div().mt_2().flex().child(pick))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child("文件仅在本机解析，确认后才会写入账本。"),
+                        ),
                 );
-            let formats = card()
-                .w(px(320.))
-                .max_w_full()
-                .child("支持的账单格式")
-                .children(
-                    [
-                        ("微信支付", "XLSX"),
-                        ("支付宝", "CSV"),
-                        ("账本流水", "CSV / XLSX"),
-                    ]
-                    .into_iter()
-                    .map(|(name, format)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(rgb(theme::LINE))
-                            .child(name)
-                            .child(div().text_sm().text_color(rgb(theme::BRAND)).child(format))
-                    }),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(theme::MUTED))
-                        .child("预览时请核对重复项，再确认需要入账的流水。"),
-                );
+            let mut formats = card().w(px(340.)).max_w_full().child("本月导入");
+            formats = match &self.import_page.overview {
+                None => formats.child("正在读取…"),
+                Some(Err(_)) => formats.child("读取失败，请重新进入导入中心"),
+                Some(Ok(data)) => {
+                    let total = data.sources.values().sum::<usize>();
+                    formats
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child(format!("{} · 按交易日期", data.month)),
+                        )
+                        .child(div().text_size(px(24.)).child(format!("{total} 笔已入账")))
+                        .children(data.sources.iter().map(|(label, n)| {
+                            let share = *n as f32 / total.max(1) as f32;
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .child(*label)
+                                        .child(format!("{n} 笔   {:.1}%", 100. * share)),
+                                )
+                                .child(
+                                    div().h(px(5.)).rounded_full().bg(rgb(theme::LINE)).child(
+                                        div()
+                                            .h_full()
+                                            .rounded_full()
+                                            .w(relative(share))
+                                            .bg(rgb(theme::PRIMARY)),
+                                    ),
+                                )
+                        }))
+                        .child(div().text_sm().text_color(rgb(theme::MUTED)).child(format!(
+                            "本月另有 {} 笔非导入记录，不计入导入数量。",
+                            data.other
+                        )))
+                }
+            };
             return panel.child(
                 div()
                     .id("statement-start")
