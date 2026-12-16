@@ -7,12 +7,37 @@ pub enum Icon {
     Upload,
     Settings,
     Desktop,
+    Left,
+    Right,
+    Search,
+    Plus,
 }
 pub fn icon(kind: Icon, ink: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, w, _| {
             let lines: &[&[(i8, i8)]] = match kind {
+                Icon::Left => &[&[(11, 4), (6, 9), (11, 14)]],
+                Icon::Right => &[&[(7, 4), (12, 9), (7, 14)]],
+                Icon::Plus => &[&[(3, 9), (15, 9)], &[(9, 3), (9, 15)]],
+                Icon::Search => &[
+                    &[
+                        (8, 2),
+                        (11, 3),
+                        (13, 5),
+                        (14, 8),
+                        (13, 11),
+                        (11, 13),
+                        (8, 14),
+                        (5, 13),
+                        (3, 11),
+                        (2, 8),
+                        (3, 5),
+                        (5, 3),
+                        (8, 2),
+                    ],
+                    &[(12, 12), (16, 16)],
+                ],
                 Icon::Wallet => &[
                     &[
                         (15, 6),

@@ -1476,6 +1476,9 @@ impl Render for Desktop {
                             .items_center()
                             .gap_3()
                             .h(px(if compact { 54. } else { 70. }))
+                            .bg(rgb(theme::SURFACE))
+                            .mx(if compact { px(-12.) } else { px(-28.) })
+                            .px(if compact { px(12.) } else { px(28.) })
                             .flex_shrink_0()
                             .border_b_1()
                             .border_color(rgb(theme::LINE))
@@ -1485,6 +1488,94 @@ impl Render for Desktop {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(self.page.title()),
                             )
+                            .when(self.page == Page::Overview && !self.preview(), |bar| {
+                                bar.child(
+                                    div()
+                                        .debug_selector(|| "month-bar".into())
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .children(
+                                            ["上月", "本月", "下月", "重试"]
+                                                .into_iter()
+                                                .enumerate()
+                                                .filter(|(i, _)| {
+                                                    *i != 3
+                                                        || self.overview.is_none()
+                                                            && !self.busy
+                                                            && self.worker.is_some()
+                                                })
+                                                .map(|(i, label)| {
+                                                    div()
+                                                        .id(("month", i))
+                                                        .debug_selector(move || {
+                                                            format!("month-{i}")
+                                                        })
+                                                        .cursor_pointer()
+                                                        .when(self.draft.is_none(), |el| {
+                                                            el.role(gpui::Role::Button)
+                                                                .aria_label(label)
+                                                        })
+                                                        .rounded_md()
+                                                        .px_2()
+                                                        .flex()
+                                                        .items_center()
+                                                        .h(px(32.))
+                                                        .bg(rgb(theme::SURFACE))
+                                                        .text_color(rgb(theme::INK))
+                                                        .when(i == 0 || i == 2, |e| {
+                                                            e.child(icon(
+                                                                if i == 0 {
+                                                                    Icon::Left
+                                                                } else {
+                                                                    Icon::Right
+                                                                },
+                                                                theme::MUTED,
+                                                            ))
+                                                        })
+                                                        .when(i == 1 || i == 3, |e| {
+                                                            e.child(if i == 1 {
+                                                                self.overview
+                                                                    .as_ref()
+                                                                    .and_then(|m| m.range.as_ref())
+                                                                    .map(|(start, _)| {
+                                                                        format!(
+                                                                            "{} 年 {} 月",
+                                                                            &start[..4],
+                                                                            &start[5..7]
+                                                                        )
+                                                                    })
+                                                                    .unwrap_or_else(|| {
+                                                                        label.to_owned()
+                                                                    })
+                                                            } else {
+                                                                label.to_owned()
+                                                            })
+                                                        })
+                                                        .tip(
+                                                            self.hints(),
+                                                            [
+                                                                "Ctrl+PgUp",
+                                                                "Ctrl+T",
+                                                                "Ctrl+PgDn",
+                                                                "",
+                                                            ][i],
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            move |s, _, _, cx| {
+                                                                s.change_month(i, cx)
+                                                            },
+                                                        ))
+                                                        .apply(|el| {
+                                                            crate::motion::feedback(
+                                                                el,
+                                                                theme::SURFACE,
+                                                            )
+                                                        })
+                                                }),
+                                        ),
+                                )
+                            })
                             .child(div().flex_1())
                             .when(!self.preview(), |bar| {
                                 bar.child(
@@ -1507,6 +1598,11 @@ impl Render for Desktop {
                                         .bg(rgb(theme::SURFACE))
                                         .text_color(rgb(theme::MUTED))
                                         .hover(|s| s.border_color(rgb(theme::BRAND)))
+                                        .justify_start()
+                                        .gap_2()
+                                        .when(!compact, |e| {
+                                            e.child(icon(Icon::Search, theme::MUTED))
+                                        })
                                         .child("搜索账单")
                                         .tip(self.hints() && self.page == Page::Ledger, "Ctrl+F")
                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -1548,7 +1644,9 @@ impl Render for Desktop {
                                             .aria_label("记一笔")
                                             .aria_keyshortcuts("Control+N")
                                     })
-                                    .child("＋ 记一笔")
+                                    .gap_2()
+                                    .child(icon(Icon::Plus, theme::ON_PRIMARY))
+                                    .child("记一笔")
                                     .tip(self.hints(), "Ctrl+N")
                                     .on_click(cx.listener(|this, _, w, cx| this.open_entry(w, cx)))
                                     .apply(|el| {
@@ -1592,57 +1690,25 @@ impl Render for Desktop {
                             .px_4()
                             .py_2()
                             .child(message.to_owned());
-                        if self.page == Page::Overview && !self.preview() {
-                            div()
-                                .debug_selector(|| "month-bar".into())
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .pr_2()
-                                .rounded(px(theme::RADIUS))
-                                .bg(rgb(theme::SURFACE))
-                                .child(status)
-                                .child(
-                                    div().flex().gap_2().flex_wrap().children(
-                                        ["上月", "本月", "下月", "重试"]
-                                            .into_iter()
-                                            .enumerate()
-                                            .filter(|(i, _)| {
-                                                *i != 3
-                                                    || self.overview.is_none()
-                                                        && !self.busy
-                                                        && self.worker.is_some()
-                                            })
-                                            .map(|(i, label)| {
-                                                div()
-                                                    .id(("month", i))
-                                                    .debug_selector(move || format!("month-{i}"))
-                                                    .cursor_pointer()
-                                                    .when(self.draft.is_none(), |el| {
-                                                        el.role(gpui::Role::Button)
-                                                            .aria_label(label)
-                                                    })
-                                                    .rounded_md()
-                                                    .px_3()
-                                                    .py_1()
-                                                    .bg(rgb(theme::BG))
-                                                    .text_color(rgb(theme::BRAND))
-                                                    .child(label)
-                                                    .tip(
-                                                        self.hints(),
-                                                        ["Ctrl+PgUp", "Ctrl+T", "Ctrl+PgDn", ""][i],
-                                                    )
-                                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                                        s.change_month(i, cx)
-                                                    }))
-                                                    .apply(|el| {
-                                                        crate::motion::feedback(el, theme::BG)
-                                                    })
-                                            }),
-                                    ),
-                                )
+                        if self.page == Page::Overview
+                            && !self.preview()
+                            && self.overview.as_ref().is_some_and(|m| {
+                                m.range.as_ref().is_some_and(|(start, _)| {
+                                    message
+                                        == format!(
+                                            "{} 年 {} 月　·　{} 笔",
+                                            &start[..4],
+                                            &start[5..7],
+                                            m.count
+                                        )
+                                })
+                            })
+                        {
+                            status
+                                .h_0()
+                                .p_0()
+                                .absolute()
+                                .overflow_hidden()
                                 .into_any_element()
                         } else {
                             status.into_any_element()
