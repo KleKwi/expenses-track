@@ -461,8 +461,16 @@ impl Desktop {
                             .px_4()
                             .py_3()
                             .child(format!(
-                                "{marker}{} · {} · 跳过 {} 行 · 查看明细 ›",
-                                h.created_utc, h.id, h.skipped
+                                "{marker}{} · {} · {} UTC · {} · 跳过 {} 行 · 查看明细 ›",
+                                h.source,
+                                match &h.period {
+                                    Some((a, b)) if a == b => a.clone(),
+                                    Some((a, b)) => format!("{a} 至 {b}"),
+                                    None => "无入账日期".into(),
+                                },
+                                h.created_utc,
+                                h.id,
+                                h.skipped
                             ))
                             .child(div().text_color(rgb(theme::MUTED)).child(format!(
                                 "原始 {}　　当前 {}",

@@ -3,6 +3,8 @@ use super::{Ledger, Receiver, Result, Totals, Worker};
 pub struct History {
     pub id: String,
     pub created_utc: String,
+    pub source: &'static str,
+    pub period: Option<(String, String)>,
     pub original: Totals,
     pub current: Totals,
     pub skipped: usize,
@@ -24,8 +26,8 @@ impl Ledger {
             [offset + 20],
             |r| r.get(0),
         )?;
-        let mut q=self.0.prepare("WITH page AS (SELECT id,created_at,rowid AS seq FROM import_batches ORDER BY created_at DESC,rowid DESC LIMIT 20 OFFSET ?1)
- SELECT p.id,p.created_at,r.kind,r.amount_fen,e.kind,e.amount_fen,r.entry_id IS NULL FROM page p JOIN import_rows r ON r.batch_id=p.id LEFT JOIN entries e ON e.id=r.entry_id AND e.deleted_at IS NULL ORDER BY p.created_at DESC,p.seq DESC,r.source_line")?;
+        let mut q=self.0.prepare("WITH page AS (SELECT id,created_at,statement_format,rowid AS seq FROM import_batches ORDER BY created_at DESC,rowid DESC LIMIT 20 OFFSET ?1)
+ SELECT p.id,p.created_at,r.kind,r.amount_fen,e.kind,e.amount_fen,r.entry_id IS NULL,p.statement_format,r.occurred_day FROM page p JOIN import_rows r ON r.batch_id=p.id LEFT JOIN entries e ON e.id=r.entry_id AND e.deleted_at IS NULL ORDER BY p.created_at DESC,p.seq DESC,r.source_line")?;
         let mut rows = q.query([offset])?;
         let mut result: Vec<History> = Vec::new();
         while let Some(r) = rows.next()? {
@@ -34,6 +36,14 @@ impl Ledger {
                 result.push(History {
                     id,
                     created_utc: r.get(1)?,
+                    source: match r.get::<_, Option<String>>(7)?.as_deref() {
+                        Some("wechat") => "微信支付",
+                        Some("alipay") => "支付宝",
+                        Some("ledger-v1") => "账本模板",
+                        Some("export-v1" | "export-v2") => "账本回导",
+                        _ => "未知格式",
+                    },
+                    period: None,
                     original: Totals::default(),
                     current: Totals::default(),
                     skipped: 0,
@@ -44,6 +54,17 @@ impl Ledger {
             if r.get::<_, bool>(6)? {
                 h.skipped += 1;
                 continue;
+            }
+            let day: String = r.get(8)?;
+            match &mut h.period {
+                None => h.period = Some((day.clone(), day)),
+                Some((start, end)) => {
+                    if day < *start {
+                        *start = day;
+                    } else if day > *end {
+                        *end = day;
+                    }
+                }
             }
             add(&mut h.original, r.get(2)?, r.get(3)?);
             if let Some(kind) = r.get(4)? {
@@ -137,6 +158,8 @@ mod tests {
             }
         }
         let h = db.history(0).unwrap().pop().unwrap();
+        assert_eq!(h.period, Some(("2024-02-29".into(), "2024-03-01".into())));
+        assert_eq!(h.source, "未知格式");
         assert_eq!(
             (
                 h.original.count,
