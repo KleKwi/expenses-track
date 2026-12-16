@@ -4,9 +4,52 @@ use expenses_track::storage::statistics::{Period, Report};
 pub(super) struct Stats {
     pub message: String,
     epoch: u64,
+    editing: bool,
+    dates: [Option<(i32, u32, u32)>; 2],
+    months: [Option<(i32, u32)>; 2],
+    menu: Option<usize>,
     period: Option<Period>,
     yoy: bool,
     data: Option<Report>,
+}
+impl Stats {
+    fn begin_dates(&mut self) {
+        let parse = |s: &str| {
+            Some((
+                s[..4].parse().ok()?,
+                s[5..7].parse().ok()?,
+                s[8..].parse().ok()?,
+            ))
+        };
+        self.dates = match (&self.period, &self.data) {
+            (Some(Period::Custom(a, b)), _) => [parse(a), parse(b)],
+            (_, Some(r)) => [parse(&r.current.start), parse(&r.current.end)],
+            _ => [calendar::local_day(); 2],
+        };
+        self.editing = true;
+        self.months = [None; 2];
+        self.menu = None;
+    }
+    fn chosen(&self) -> Option<Period> {
+        let [Some(a), Some(b)] = self.dates else {
+            return None;
+        };
+        let date = |(y, m, d)| format!("{y:04}-{m:02}-{d:02}");
+        (a <= b).then(|| Period::Custom(date(a), date(b)))
+    }
+}
+#[core::prelude::v1::test]
+fn date_edits_are_staged() {
+    let mut s = Stats {
+        period: Some(Period::Custom("2024-02-29".into(), "2024-02-29".into())),
+        ..Default::default()
+    };
+    s.begin_dates();
+    assert_eq!(s.chosen(), s.period);
+    s.dates[0] = Some((2024, 3, 1));
+    assert_eq!(s.chosen(), None);
+    s.begin_dates();
+    assert_eq!(s.chosen(), s.period);
 }
 fn series(
     span: &expenses_track::storage::statistics::Span,
@@ -131,10 +174,111 @@ impl Desktop {
                     .cursor_pointer()
                     .child(title)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.stats.editing = false;
+                        this.stats.menu = None;
                         this.stats.period = Some(p.clone());
                         this.load_stats(cx)
                     })),
             );
+        }
+        tabs = tabs.child(
+            div()
+                .id("stats-custom")
+                .role(gpui::Role::Button)
+                .aria_label("自定义日期")
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .cursor_pointer()
+                .bg(rgb(
+                    if s.editing || matches!(s.period, Some(Period::Custom(..))) {
+                        theme::SELECTED
+                    } else {
+                        theme::SURFACE
+                    },
+                ))
+                .child("自定义")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.stats.begin_dates();
+                    cx.notify()
+                })),
+        );
+        if s.editing {
+            let mut controls = div().w_full().flex().flex_wrap().gap_2().items_center();
+            for i in 0..2 {
+                let picker = calendar::picker(
+                    if i == 0 { "stats-from" } else { "stats-to" },
+                    s.dates[i],
+                    s.months[i],
+                    s.menu == Some(i),
+                    false,
+                    cx.listener(move |this, m: &(i32, u32), _, cx| {
+                        this.stats.months[i] = Some(*m);
+                        cx.notify()
+                    }),
+                    cx.listener(move |this, d: &Option<(i32, u32, u32)>, _, cx| {
+                        this.stats.dates[i] = *d;
+                        this.stats.months[i] = None;
+                        this.stats.menu = None;
+                        cx.notify()
+                    }),
+                )
+                .on_open_change(cx.listener(move |this, b: &bool, _, cx| {
+                    if *b {
+                        this.stats.menu = Some(i)
+                    } else if this.stats.menu == Some(i) {
+                        this.stats.menu = None
+                    }
+                    cx.notify()
+                }));
+                controls = controls
+                    .child(if i == 0 { "从" } else { "至" })
+                    .child(div().w(px(170.)).child(picker));
+            }
+            controls = controls.child(
+                div()
+                    .id("stats-cancel")
+                    .role(gpui::Role::Button)
+                    .aria_label("取消日期修改")
+                    .px_3()
+                    .py_2()
+                    .cursor_pointer()
+                    .child("取消")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.stats.editing = false;
+                        this.stats.menu = None;
+                        cx.notify()
+                    })),
+            );
+            if s.chosen().is_some() {
+                controls = controls.child(
+                    div()
+                        .id("stats-apply")
+                        .role(gpui::Role::Button)
+                        .aria_label("应用日期")
+                        .bg(rgb(theme::PRIMARY))
+                        .rounded_md()
+                        .px_3()
+                        .py_2()
+                        .cursor_pointer()
+                        .child("应用")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(p) = this.stats.chosen() {
+                                this.stats.period = Some(p);
+                                this.stats.editing = false;
+                                this.stats.menu = None;
+                                this.load_stats(cx)
+                            }
+                        })),
+                )
+            } else {
+                controls = controls.child(
+                    div()
+                        .text_color(rgb(theme::ERROR))
+                        .child("请选择有效区间，开始日期不能晚于结束日期"),
+                )
+            }
+            tabs = tabs.child(controls);
         }
         let mut body = div()
             .id("statistics-scroll")
