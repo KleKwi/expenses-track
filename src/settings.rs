@@ -32,6 +32,7 @@ pub(super) struct Settings {
     base: Entity<TextInput>,
     model: Entity<TextInput>,
     stage: Stage,
+    models: bool,
     pub message: String,
 }
 #[cfg(test)]
@@ -55,6 +56,7 @@ impl Settings {
             Stage::Categories(editor) => editor.route(),
             Stage::Data => "backup",
             Stage::Replace(..) => "replace-backup",
+            Stage::Edit if !self.models => "preferences",
             Stage::Edit => "models",
             Stage::Review(_) => "review-model",
             Stage::Restore(_) => "restore-model",
@@ -69,6 +71,7 @@ impl Settings {
             base: cx.new(input::ime_input),
             model: cx.new(input::ime_input),
             stage: Stage::Edit,
+            models: false,
             message: "个人账本 · 人民币（CNY） · AI 默认关闭".into(),
         }
     }
@@ -177,6 +180,10 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if matches!(self.settings.stage, Stage::Edit) && matches!(key, "f6" | "f7" | "f8" | "f9") {
+            self.settings.models = true;
+            cx.notify();
+        }
         let id = match (&self.settings.stage, key) {
             (Stage::Edit, "b") => "data-panel",
             (Stage::Edit, "f6") => "config-switch",
@@ -213,6 +220,25 @@ impl Desktop {
     fn configure(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), &'static str> {
         if self.busy {
             return Ok(());
+        }
+        if matches!(self.settings.stage, Stage::Edit) {
+            match id {
+                "prefs-home" | "prefs-models" | "prefs-service" => {
+                    self.settings.models = id != "prefs-home";
+                    return Ok(());
+                }
+                "prefs-export" => {
+                    if self.uncertain || self.import_page.route() != "import" {
+                        return Err("请先完成导入中心的当前操作");
+                    }
+                    self.navigate(super::Page::Import, cx);
+                    self.open_export(cx);
+                    return Ok(());
+                }
+                "prefs-categories" => return self.configure("categories", cx),
+                "prefs-data" => return self.configure("data-panel", cx),
+                _ => {}
+            }
         }
         if id == "categories" && matches!(self.settings.stage, Stage::Edit) {
             self.load_categories(cx);
@@ -359,12 +385,13 @@ impl Desktop {
                 let rail = settings_card()
                     .when(wide, |d| d.w(px(232.)).flex_shrink_0())
                     .child(heading("偏好设置"))
-                    .child(div().text_sm().text_color(rgb(theme::MUTED)).child("账本与数据"))
                     .child(
                         div().flex().gap_2().when(wide, |d| d.flex_col()).when(!wide, |d| d.flex_wrap().items_center())
-                            .child(action("categories", "分类管理 Ctrl+G").when(wide, |d| d.w_full()))
-                            .child(action("data-panel", "备份与恢复 Ctrl+B").when(wide, |d| d.w_full()))
-                            .child(notice().when(wide, |d| d.w_full()).child("AI 模型服务")),
+                            .child(action("prefs-home","账本与数据　›").when(wide,|d|d.w_full()).when(!a.models,|d|d.bg(rgb(theme::SELECTED))))
+.child(action("categories", "分类管理 Ctrl+G").when(wide, |d| d.w_full()))
+                            .child(action("prefs-models","AI 模型服务　›").when(wide,|d|d.w_full()).when(a.models,|d|d.bg(rgb(theme::SELECTED))))
+.child(action("data-panel", "备份与恢复 Ctrl+B").when(wide, |d| d.w_full()))
+                            ,
                     )
                     .child(
                         row().border_t_1().border_color(rgb(theme::LINE)).pt_3()
@@ -402,7 +429,14 @@ impl Desktop {
                     .when(wide, |d| d.items_start())
                     .when(!wide, |d| d.flex_col())
                     .child(rail)
-                    .child(service)
+                    .child(if a.models {service} else {
+let item=|title:&'static str,desc:&'static str|row().min_h(px(70.)).border_t_1().border_color(rgb(theme::LINE)).child(div().flex_1().child(title).child(div().text_sm().text_color(rgb(theme::MUTED)).child(desc)));
+let group=|title:&'static str|settings_card().gap_0().child(heading(title).pb_3());
+div().flex().flex_col().gap(px(18.)).when(wide,|d|d.flex_1())
+.child(group("账本信息").debug_selector(||"prefs-info".into()).child(item("当前账本","账本数据保存在这台电脑上").child("小账本")).child(item("记账币种","金额精确到分").child("人民币　CNY")).child(item("分类管理","维护分类名称与启用状态").child(action("prefs-categories","管理分类　›"))))
+.child(group("数据管理").child(item("导出账单","按日期或当前筛选条件导出 CSV").child(action("prefs-export","导出账单"))).child(item("备份与恢复","完整保存账本及历史记录").child(action("prefs-data","管理备份　›"))))
+.child(group("智能助手").child(item("模型服务","配置 OpenAI 或 Claude 兼容接口").child(action("prefs-service","配置服务　›"))))
+})
             }
             Stage::Restore(t) => panel.child(t.destination()).child(
                 actions().child(action("config-restore", "确认恢复并启用")).child(back()),

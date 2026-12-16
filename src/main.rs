@@ -2996,6 +2996,8 @@ mod native_ui {
     fn settings_responsive_sections() {
         with_window(|_, _, cx| {
             click(cx, "nav-4");
+            assert!(cx.debug_bounds("prefs-info").is_some());
+            click(cx, "prefs-models");
             for width in [720., 1024., 1440.] {
                 cx.simulate_resize(gpui::size(px(width), px(720.)));
                 cx.run_until_parked();
@@ -3171,6 +3173,7 @@ mod native_ui {
     fn escape_invalidates_connection_guard_and_cancels_restore() {
         with_window(|_, view, cx| {
             click(cx, "nav-4");
+            click(cx, "prefs-models");
             let guard = view.update(cx, |s, cx| {
                 cx.notify();
                 s.settings.simulate_testing()
