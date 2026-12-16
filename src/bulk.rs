@@ -6,6 +6,8 @@ pub(super) struct Selection {
     filter: Filter,
     targets: BTreeMap<String, Option<bool>>,
     picked: BTreeSet<String>,
+    anchor: Option<usize>,
+    amounts: Vec<(String, i64)>,
     mode: Mode,
 }
 #[derive(Default, PartialEq)]
@@ -21,14 +23,51 @@ impl Selection {
         if self.revision != m.revision || self.filter != filter || self.targets != m.targets {
             self.clear()
         }
+        self.amounts = std::mem::take(&mut m.ordered_amounts);
         self.filter = filter;
         self.revision = m.revision;
         self.targets = std::mem::take(&mut m.targets);
         self.mode = Mode::Idle;
     }
     pub(super) fn clear(&mut self) {
+        self.anchor = None;
         self.picked.clear();
         self.mode = Mode::Idle;
+    }
+    fn pick(&mut self, id: &str, shift: bool) {
+        let Some(pos) = self.amounts.iter().position(|(key, _)| key == id) else {
+            return;
+        };
+        self.mode = Mode::Idle;
+        if shift && let Some(start) = self.anchor {
+            self.picked.extend(
+                self.amounts[start.min(pos)..=start.max(pos)]
+                    .iter()
+                    .map(|(key, _)| key.clone()),
+            );
+            return;
+        }
+        self.anchor = Some(pos);
+        if !self.picked.remove(id) {
+            self.picked.insert(id.to_owned());
+        }
+    }
+    fn all(&mut self) {
+        self.anchor = None;
+        self.picked = self.targets.keys().cloned().collect();
+    }
+    pub(super) fn summary(&self) -> String {
+        let total: i128 = self
+            .amounts
+            .iter()
+            .filter(|(id, _)| self.picked.contains(id))
+            .map(|(_, v)| i128::from(*v))
+            .sum();
+        format!(
+            "已选 {} 笔 · 金额合计 {}（不抵扣）",
+            self.picked.len(),
+            yuan(total)
+        )
     }
     fn direction(&self) -> Option<bool> {
         let first = self.targets.get(self.picked.first()?).copied().flatten()?;
@@ -38,7 +77,29 @@ impl Selection {
             .then_some(first)
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+    #[test]
+    fn shift_uses_ledger_order_across_pages() {
+        let mut s = Selection::default();
+        s.amounts = (0..35).map(|n| (n.to_string(), 100)).collect();
+        s.pick("32", false);
+        s.pick("2", true);
+        assert_eq!(s.picked.len(), 31);
+        assert!(!s.picked.contains("1"));
+        s.clear();
+        s.pick("4", true);
+        assert_eq!(s.picked.len(), 1);
+    }
+}
 impl Desktop {
+    pub(super) fn select_all_bills(&mut self, cx: &mut Context<Self>) {
+        if self.bulk_ready() && self.bulk.mode == Mode::Idle {
+            self.bulk.all();
+            cx.notify();
+        }
+    }
     fn bulk_ready(&self) -> bool {
         !self.busy
             && !self.uncertain
@@ -69,13 +130,10 @@ impl Desktop {
             .flex_shrink_0()
             .text_color(rgb(if checked { theme::BRAND } else { theme::MUTED }))
             .child(if checked { "☑" } else { "☐" })
-            .on_click(cx.listener(move |s, _, _, cx| {
+            .on_click(cx.listener(move |s, event: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 if s.bulk_ready() && s.bulk.targets.contains_key(&id) {
-                    s.bulk.mode = Mode::Idle;
-                    if !s.bulk.picked.remove(&id) {
-                        s.bulk.picked.insert(id.clone());
-                    }
+                    s.bulk.pick(&id, event.modifiers().shift);
                     cx.notify()
                 }
             }))
@@ -184,10 +242,10 @@ impl Desktop {
                 .child(action(
                     "bulk-all",
                     format!("全选筛选结果（{total}）"),
-                    |s, _| s.bulk.picked = s.bulk.targets.keys().cloned().collect(),
+                    |s, _| s.bulk.all(),
                 ))
                 .when(count > 0, |p| {
-                    p.child(format!("已选 {count} 笔"))
+                    p.child(self.bulk.summary())
                         .child(action("bulk-clear", "取消选择".into(), |s, _| {
                             s.bulk.clear()
                         }))

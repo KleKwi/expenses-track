@@ -219,6 +219,21 @@ impl Desktop {
                     cx.stop_propagation();
                     return;
                 }
+                if key == "a"
+                    && mods.control
+                    && !mods.shift
+                    && !mods.alt
+                    && !mods.platform
+                    && !mods.function
+                    && s.page == super::Page::Ledger
+                    && s.draft.is_none()
+                    && s.keys.assistant_return.is_none()
+                    && !s.filters.keyword.focus_handle(cx).is_focused(w)
+                {
+                    o.update(cx, |s, cx| s.select_all_bills(cx));
+                    cx.stop_propagation();
+                    return;
+                }
                 if s.draft.is_none() && s.keys.assistant_return.is_some() {
                     if !mods.shift
                         && !mods.alt

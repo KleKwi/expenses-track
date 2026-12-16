@@ -440,12 +440,13 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
         ];
         {
             let mut totals = tx.prepare(&format!(
-                "SELECT kind,amount_fen,coalesce(name,''),occurred_day,e.origin,(SELECT ib.statement_format FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id),e.id {base}"
+                "SELECT kind,amount_fen,coalesce(name,''),occurred_day,e.origin,(SELECT ib.statement_format FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id),e.id {base} ORDER BY occurred_day DESC,e.occurred_time DESC,e.id DESC"
             ))?;
             let mut cursor = totals.query(args)?;
             while let Some(row) = cursor.next()? {
                 if f.month_offset.is_none() && result.range.is_none() {
                     let kind = row.get::<_, String>(0)?;
+                    result.ordered_amounts.push((row.get(6)?, row.get(1)?));
                     result.targets.insert(
                         row.get(6)?,
                         (kind != "transfer").then_some(kind == "income"),
@@ -573,6 +574,7 @@ pub struct Filter {
 #[derive(Default, Debug)]
 pub struct Matches {
     /// All matching IDs at this revision, not just the visible page.
+    pub ordered_amounts: Vec<(String, i64)>,
     pub targets: std::collections::BTreeMap<String, Option<bool>>,
     pub catalog: Catalog,
     pub revision: i64,

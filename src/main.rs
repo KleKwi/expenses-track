@@ -3742,7 +3742,11 @@ mod native_ui {
             click(cx, "bulk-cat-交通");
             let read = || worker.request(None).unwrap().recv().unwrap().unwrap();
             assert_eq!(read().category_counts["交通"], 2);
-            click(cx, "bulk-all");
+            cx.simulate_keystrokes("ctrl-a");
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert!(s.bulk.summary().contains("31 笔 · 金额合计 ¥31.00"))
+            });
             click(cx, "bulk-delete");
             assert_eq!(read().count, 31);
             click(cx, "bulk-cancel");
