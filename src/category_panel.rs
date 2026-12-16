@@ -252,8 +252,12 @@ impl Desktop {
                     )
                 })
         };
-        let panel = settings_card().child(heading(format!("{direction}分类")));
         if let Some(form) = &e.form {
+            let panel = settings_card()
+                .max_w(px(520.))
+                .w_full()
+                .mx_auto()
+                .child(heading(format!("{direction}分类")));
             return match form {
                 Form::Name(target, field) => panel
                     .child(
@@ -285,30 +289,22 @@ impl Desktop {
             );
         }
         let pages = e.items(&self.catalog).count().div_ceil(SIZE).max(1);
-        let mut panel = panel
+        let mut panel = settings_card()
+            .child(
+                row()
+                    .child(heading(format!("{direction}分类")).flex_1())
+                    .child(
+                        action("cat-add", "＋ 新增分类 F9")
+                            .bg(rgb(theme::PRIMARY))
+                            .text_color(rgb(theme::ON_PRIMARY)),
+                    ),
+            )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(theme::MUTED))
-                    .child("未分类不可修改")
+                    .child("未分类不可修改 · 停用后历史账单仍保留")
                     .tip(self.hints(), "↑↓ 选本页分类"),
-            )
-            .child(
-                row()
-                    .child(action(
-                        "cat-switch",
-                        if e.income {
-                            "切换到支出 F6"
-                        } else {
-                            "切换到收入 F6"
-                        },
-                    ))
-                    .child(
-                        action("cat-add", "新增分类 F9")
-                            .bg(rgb(theme::PRIMARY))
-                            .text_color(rgb(theme::ON_PRIMARY)),
-                    )
-                    .child(action("cat-back", "返回设置 Esc")),
             );
         for (i, t) in e
             .items(&self.catalog)
@@ -328,16 +324,28 @@ impl Desktop {
                 .when(selected, |d| d.bg(rgb(theme::SELECTED)).rounded_md())
                 .child(
                     div()
-                        .text_sm()
-                        .text_color(rgb(theme::BRAND))
-                        .child(if selected { "选中" } else { "　　" }),
+                        .w(px(10.))
+                        .h(px(10.))
+                        .rounded_full()
+                        .bg(rgb(if t.active {
+                            crate::charts::color(e.page * SIZE + i)
+                        } else {
+                            theme::MUTED
+                        })),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(t.name.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t.name.clone())
+                        .when(selected, |d| d.underline()),
+                )
                 .child(
                     div()
                         .text_sm()
                         .text_color(rgb(if t.active { 0x4dd0b8 } else { theme::MUTED }))
-                        .child(if t.active { "启用中" } else { "已停用" }),
+                        .child(if t.active { "使用中" } else { "已停用" }),
                 );
             if t.name != "未分类" {
                 for rename in [true, false] {
@@ -371,9 +379,10 @@ impl Desktop {
             }
             panel = panel.child(line)
         }
-        panel.child(
+        let panel = panel.child(
             row()
-                .justify_end()
+                .child(action("cat-back", "返回设置 Esc"))
+                .child(div().flex_1())
                 .border_t_1()
                 .border_color(rgb(theme::LINE))
                 .pt_3()
@@ -382,6 +391,49 @@ impl Desktop {
                 .when(e.page + 1 < pages, |r| {
                     r.child(action("cat-next", "下一页 F8"))
                 }),
-        )
+        );
+        let other = if e.income { "支出" } else { "收入" };
+        let names = self
+            .catalog
+            .items
+            .iter()
+            .filter(|t| t.income != e.income && t.active)
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>()
+            .join("、");
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .min_w_0()
+            .child(panel)
+            .child(
+                settings_card()
+                    .debug_selector(|| "cat-other".into())
+                    .child(heading(format!("{other}分类")))
+                    .child(
+                        row()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().child(names))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(theme::MUTED))
+                                            .child("收入与支出独立管理"),
+                                    ),
+                            )
+                            .child(action(
+                                "cat-switch",
+                                if e.income {
+                                    "管理支出 F6"
+                                } else {
+                                    "管理收入 F6"
+                                },
+                            )),
+                    ),
+            )
     }
 }

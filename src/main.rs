@@ -3083,6 +3083,15 @@ mod native_ui {
             click(cx, "nav-4");
             cx.simulate_keystrokes("ctrl-g");
             cx.run_until_parked();
+            for _ in 0..2 {
+                assert!(cx.debug_bounds("cat-other").is_some());
+                assert!(
+                    cx.debug_bounds("cat-add").unwrap().bottom()
+                        <= cx.debug_bounds("cat-other").unwrap().top()
+                );
+                cx.simulate_keystrokes("f6");
+                cx.run_until_parked();
+            }
             click(cx, "toggle0");
             click(cx, "cat-back");
             assert!(w.catalog().unwrap().recv().unwrap().unwrap().items[0].active);
