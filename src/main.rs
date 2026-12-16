@@ -1,6 +1,8 @@
 mod assistant;
 mod bulk;
 mod charts;
+mod icons;
+use icons::{Icon, icon};
 mod composer;
 mod motion;
 mod trash;
@@ -1263,7 +1265,7 @@ impl Render for Desktop {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child("账"),
+                                .child(icon(Icon::Wallet, theme::ON_PRIMARY)),
                         )
                     })
                     .font_weight(gpui::FontWeight::BOLD)
@@ -1291,8 +1293,19 @@ impl Render for Desktop {
                             })
                     })
                     .debug_selector(move || format!("nav-{index}"))
-                    .px(px(if compact { 6. } else { 16. }))
-                    .h(px(if compact { 50. } else { 44. }))
+                    .px(px(if compact { 6. } else { 13. }))
+                    .h(px(if compact { 50. } else { 41. }))
+                    .when(!compact, |e| {
+                        e.gap(px(13.)).child(icon(
+                            match page {
+                                Page::Overview => Icon::Grid,
+                                Page::Ledger => Icon::Receipt,
+                                Page::Import => Icon::Upload,
+                                _ => Icon::Settings,
+                            },
+                            if active { theme::BRAND } else { 0xc3cde0 },
+                        ))
+                    })
                     .flex()
                     .items_center()
                     .when(compact, |el| el.flex_col().justify_center())
@@ -1343,7 +1356,7 @@ impl Render for Desktop {
                     .border_color(rgb(theme::LINE))
                     .pt_3()
                     .px_2();
-                let mut remaining = window.viewport_size().height - px(384.);
+                let mut remaining = window.viewport_size().height - px(460.);
                 for (title, items) in [
                     (
                         if self.page == Page::Overview {
@@ -1355,7 +1368,7 @@ impl Render for Desktop {
                     ),
                     ("常用支出分类", &stats.categories),
                 ] {
-                    let height = px(32. + 26. * items.len() as f32);
+                    let height = px(32. + 39. * items.len() as f32);
                     if items.is_empty() || height > remaining {
                         break;
                     }
@@ -1369,14 +1382,21 @@ impl Render for Desktop {
                             .text_color(rgb(theme::MUTED))
                             .child(title),
                     );
-                    for (name, count) in items {
+                    for (i, (name, count)) in items.iter().enumerate() {
                         section = section.child(
                             div()
-                                .h(px(26.))
+                                .h(px(39.))
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(div().size(px(6.)).rounded_full().bg(rgb(theme::BRAND)))
+                                .when(title.contains("来源"), |e| {
+                                    e.child(icon(Icon::Wallet, 0xc3cde0))
+                                })
+                                .when(!title.contains("来源"), |e| {
+                                    e.child(
+                                        div().size(px(9.)).rounded_full().bg(rgb(charts::color(i))),
+                                    )
+                                })
                                 .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                                 .child(
                                     div()
@@ -1387,10 +1407,26 @@ impl Render for Desktop {
                         );
                     }
                 }
-                if remaining < window.viewport_size().height - px(384.) {
+                if remaining < window.viewport_size().height - px(460.) {
                     nav = nav.child(section);
                 }
             }
+        }
+        if !compact && window.viewport_size().height >= px(600.) && !self.preview() {
+            nav = nav.child(div().flex_1()).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .h(px(46.))
+                    .gap_2()
+                    .text_sm()
+                    .text_color(rgb(theme::MUTED))
+                    .child(div().size(px(9.)).rounded_full().bg(rgb(0x4dd0b8)))
+                    .child("本机存储")
+                    .child(div().flex_1())
+                    .child(icon(Icon::Desktop, theme::MUTED)),
+            );
         }
         let now = cx.background_executor().now();
         let assistant_open = self.keys.assistant_return.is_some();
