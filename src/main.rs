@@ -2427,17 +2427,30 @@ impl Render for Desktop {
                                 .shadow_lg()
                                 .flex()
                                 .flex_col()
-                                .p_3()
+                                .overflow_hidden()
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .justify_between()
+                                        .gap_2()
+                                        .h(px(58.))
+                                        .flex_shrink_0()
+                                        .px(px(17.))
                                         .bg(rgb(0x243961))
-                                        .rounded_lg()
-                                        .px_3()
-                                        .mb_3()
-                                        .child("✦  AI 助手")
+                                        .child(
+                                            div()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child("✦  AI 助手"),
+                                        )
+                                        .child(div().text_xs().text_color(rgb(0xbecfe9)).child(
+                                            if self.assistant.active.is_some() {
+                                                "已授权"
+                                            } else {
+                                                "未授权"
+                                            },
+                                        ))
+                                        .child(div().flex_1())
+                                        .child(self.assistant_reset(cx))
                                         .child(
                                             div()
                                                 .id("assistant-close")
@@ -2455,7 +2468,15 @@ impl Render for Desktop {
                                                 .apply(|el| crate::motion::feedback(el, 0x243961)),
                                         ),
                                 )
-                                .child(self.assistant_panel(cx)),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .p(px(14.))
+                                        .child(self.assistant_panel(cx)),
+                                ),
                         )
                         .opacity(assistant_alpha)
                         .when(!assistant_open, |p| {
@@ -2561,6 +2582,19 @@ mod native_ui {
                 click(cx, "discard");
             }
         })
+    }
+    #[test]
+    fn assistant_reset_keeps_manual_handoff() {
+        with_window(|_, view, cx| {
+            click(cx, "nav-2");
+            cx.simulate_input("午餐 32 元");
+            click(cx, "assistant-reset");
+            view.read_with(cx, |s, _| {
+                assert!(s.assistant.message.contains("已清空回复"))
+            });
+            click(cx, "ai-manual");
+            view.read_with(cx, |s, _| assert!(s.draft.is_some()));
+        });
     }
     #[test]
     fn assistant_restores_search_input() {

@@ -208,7 +208,8 @@ impl Assistant {
                         })
                 })
             },
-            message: "请先在设置中配置并授权 AI 服务，也可以直接手填。".into(),
+            message: "说一笔消费，或问问本月支出。使用 AI 前请先在设置中授权，也可以转手动记账。"
+                .into(),
             active: None,
             #[cfg(test)]
             mock_interpretation: None,
@@ -599,6 +600,34 @@ impl Desktop {
             cx.notify();
         }
     }
+    pub(super) fn assistant_reset(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let idle = self.assistant.running.is_none() && self.assistant.ready.is_none();
+        div()
+            .id("assistant-reset")
+            .debug_selector(|| "assistant-reset".into())
+            .role(gpui::Role::Button)
+            .aria_label("清空助手回复，保留输入")
+            .rounded_md()
+            .p_2()
+            .child("↺")
+            .when(!idle, |d| d.opacity(0.35))
+            .when(idle, |d| {
+                d.cursor_pointer().on_click(cx.listener(|s, _, _, cx| {
+                    if s.busy
+                        || s.draft.is_some()
+                        || s.keys.assistant_return.is_none()
+                        || s.assistant.running.is_some()
+                        || s.assistant.ready.is_some()
+                    {
+                        return;
+                    }
+                    s.assistant.answer = None;
+                    s.assistant.message = "已清空回复，输入内容已保留。".into();
+                    cx.notify();
+                }))
+            })
+            .apply(|el| crate::motion::feedback(el, 0x243961))
+    }
     pub(super) fn assistant_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.assistant;
         use crate::KeyTip;
@@ -639,7 +668,9 @@ impl Desktop {
                         tree.parent_node().set_live(gpui::accesskit::Live::Polite);
                     })
                     .bg(rgb(0x253147))
-                    .rounded_lg()
+                    .max_w(relative(0.9))
+                    .rounded(px(14.))
+                    .rounded_tl(px(4.))
                     .p_3()
                     .mb_2()
                     .child(a.message.clone()),
@@ -739,6 +770,9 @@ impl Desktop {
                                         .text_xs()
                                         .rounded_md()
                                         .border_1()
+                                        .h(px(30.))
+                                        .flex()
+                                        .items_center()
                                         .border_color(rgb(0x3b4b65))
                                         .text_color(rgb(0xbcd1ff))
                                         .px_2()
