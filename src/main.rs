@@ -3881,6 +3881,13 @@ mod native_ui {
                 let first = cx.debug_bounds("review-row-0").unwrap();
                 let next = cx.debug_bounds("review-row-1").unwrap();
                 assert_eq!(first.right(), next.right());
+                let footer = cx.debug_bounds("review-footer").unwrap();
+                assert!(
+                    footer.bottom() <= px(height)
+                        && footer.top() >= first.bottom()
+                        && footer.right() <= px(width),
+                    "{width} {footer:?} {first:?}"
+                );
                 assert!(
                     (first.right() - last.right()).abs() <= px(1.),
                     "{width} {first:?} {last:?}"
@@ -3892,6 +3899,9 @@ mod native_ui {
                     "{width} {last:?} {action:?}"
                 );
             }
+            click(cx, "request-discard-preview");
+            click(cx, "resume-preview");
+            assert!(cx.debug_bounds("review-footer").is_some());
             let (index, target) = view.read_with(cx, |s, _| {
                 let current = s.import_page.preview.as_ref().unwrap().items[0]
                     .editable_category()

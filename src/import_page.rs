@@ -71,6 +71,7 @@ pub(super) struct ImportPage {
     confirm: bool,
     replacing: bool,
     cursor: Option<usize>,
+    review_source: String,
     category_menu: Option<(String, usize)>,
     from_recent: bool,
     batch_cursor: Option<usize>,
@@ -559,10 +560,13 @@ impl Desktop {
         let token = self.import_page.loading.start();
         cx.notify();
         cx.spawn(async move |view, cx| {
+            let mut review_source = String::new();
             let result = match paths.await {
                 Ok(Ok(Some(paths))) if paths.len() == 1 => {
                     let path = paths[0].clone();
                     let canceled = token.clone();
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    review_source = name.into_owned();
                     Some(
                         cx.background_executor()
                             .spawn(async move {
@@ -604,6 +608,7 @@ impl Desktop {
                         }
                         Ok(FilePreview::New(p)) => {
                             s.import_page = ImportPage {
+                                review_source,
                                 message: "核对下方交易。确认前不会写入账本。".into(),
                                 preview: Some(p),
                                 ..Default::default()
@@ -798,8 +803,7 @@ impl Desktop {
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     if s.import_page.closing && !s.busy {
                                         s.import_page = ImportPage {
-                                            message: "已放弃预览，未写入账本。请再次关闭窗口退出。"
-                                                .into(),
+                                            message: "已放弃预览，未写入账本。".into(),
                                             ..Default::default()
                                         };
                                         cx.notify()
@@ -1022,8 +1026,45 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                     ),
             );
         };
-        let panel = panel.child(toolbar.child(pick));
         let t = p.totals();
+        let title = if self.import_page.confirm {
+            "确认入账"
+        } else {
+            "核对账单"
+        };
+        let panel = panel.gap_2().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                        .tip(self.hints(), "F7 上一行 · F8 下一行 · F9 保留 · F10 跳过"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child(self.import_page.review_source.clone()),
+                )
+                .when(!self.import_page.confirm, |row| {
+                    row.child(pick).child(
+                        self.statement_button("request-discard-preview", "取消导入")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if !s.busy && s.import_page.route() == "preview" {
+                                    s.confirm_preview_close();
+                                    cx.notify();
+                                }
+                            }))
+                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
+                    )
+                }),
+        );
         let panel = panel
             .child(
                 div().flex().flex_wrap().gap_2().children(
@@ -1135,12 +1176,21 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                 .map(|(name, w)| col(w).child(name)),
             )
             .child(div().w(px(72.)).child("选择"));
-        panel
-            .child(
-                div()
-                    .child("核对账单")
-                    .tip(self.hints(), "F7 上一行 · F8 下一行 · F9 保留 · F10 跳过"),
-            )
+        let footer = div()
+            .debug_selector(|| "review-footer".into())
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .bg(rgb(theme::SURFACE))
+            .child(div().text_sm().child(format!(
+                "选中 {} 笔　净支出 {}",
+                t.count,
+                money(t.expense)
+            )))
+            .child(div().flex_1())
             .when(t.pending > 0, |d| {
                 d.child(
                     div().flex().child(
@@ -1165,15 +1215,19 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
             .when(t.pending == 0 && t.count > 0, |d| {
                 d.child(
                     div().flex().child(
-                        self.statement_button("review-import", "下一步 · 确认 Ctrl+R")
+                        self.statement_button("review-import", "核对并导入 Ctrl+R")
                             .on_click(cx.listener(|s, _, _, cx| {
-                                s.import_page.confirm = true;
+                                s.review_key("r", cx);
                                 cx.notify()
                             }))
                             .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                     ),
                 )
             })
+            .when(t.pending == 0 && t.count == 0, |d| {
+                d.child(div().text_color(rgb(theme::MUTED)).child("请至少选择一笔"))
+            });
+        panel
             .child(header)
             .child(
                 uniform_list(
@@ -1413,6 +1467,7 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                 .track_scroll(&self.import_page.scroll)
                 .flex_1(),
             )
+            .child(footer)
             .when_some(
                 self.import_page.cursor.and_then(|i| p.items.get(i)),
                 |panel, item| {
@@ -1448,6 +1503,13 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                             .p_3()
                             .bg(rgb(theme::SURFACE))
                             .text_sm()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                                if item.selected().is_none() {
+                                    "需要核对的交易"
+                                } else {
+                                    "交易详情"
+                                },
+                            ))
                             .child(format!("第 {} 行 · {}　{}", c.line, c.external_id, info))
                             .child(
                                 div()
