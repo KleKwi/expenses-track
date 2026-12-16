@@ -1,5 +1,5 @@
 //! Adapted from gpui-widgets 0.4.0 src/input/text_area.rs.
-//! Copyright 2026 gpui-widgets contributors. Apache-2.0 (../LICENSE-gpui-widgets).
+//! Copyright 2026 gpui-widgets contributors. Apache-2.0 (../licenses/gpui-widgets/LICENSE).
 //! Modified for visual rows, double click, scrolling and assistant styling.
 use std::{ops::Range, rc::Rc};
 
