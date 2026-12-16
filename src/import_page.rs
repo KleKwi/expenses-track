@@ -1100,10 +1100,38 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                         ),
                 );
         }
+        let grid = || {
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .px_3()
+                .gap_2()
+                .text_sm()
+                .bg(rgb(theme::SURFACE))
+                .border_b_1()
+                .border_color(rgb(theme::LINE))
+        };
+        let col = |w: f32| div().flex_1().flex_grow(w).min_w_0().overflow_hidden();
+        let header = grid()
+            .h(px(32.))
+            .text_color(rgb(theme::MUTED))
+            .children(
+                [
+                    ("商户 / 说明", 2.),
+                    ("交易时间", 1.2),
+                    ("分类", 1.),
+                    ("金额", 1.),
+                    ("核对结果", 1.),
+                ]
+                .into_iter()
+                .map(|(name, w)| col(w).child(name)),
+            )
+            .child(div().w(px(72.)).child("选择"));
         panel
             .child(
                 div()
-                    .child("核对流水")
+                    .child("核对账单")
                     .tip(self.hints(), "F7 上一行 · F8 下一行 · F9 保留 · F10 跳过"),
             )
             .when(t.pending > 0, |d| {
@@ -1139,158 +1167,148 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                     ),
                 )
             })
+            .child(header)
             .child(
                 uniform_list(
                     "import-lines",
                     p.items.len(),
-                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| -> Vec<Div> {
+                    cx.processor(move |s, range: std::ops::Range<usize>, _, cx| -> Vec<Div> {
                         let p = s.import_page.preview.as_ref().unwrap();
                         range
                             .map(|i| {
                                 let item = &p.items[i];
                                 let c = &item.source;
-                                let label = match &c.state {
-                                    Outcome::Ready(e) => format!(
-                                        "{} {} {} {} {}",
-                                        e.day,
-                                        match &c.event {
-                                            Some(
-                                                expenses_track::storage::ImportEvent::Transfer,
-                                            ) => "内部转账",
-                                            Some(expenses_track::storage::ImportEvent::Refund(
-                                                Some(_),
-                                            )) => "关联退款",
-                                            Some(expenses_track::storage::ImportEvent::Refund(
-                                                None,
-                                            )) => "退款",
-                                            None if e.income => "收入",
-                                            None => "支出",
-                                        },
-                                        money(e.fen.into()),
-                                        e.category,
-                                        e.note
-                                    ),
-                                    _ => String::new(),
+                                use expenses_track::storage::ImportEvent;
+                                let active = s.import_page.cursor == Some(i);
+                                let (status, color) = match item.status {
+                                    Status::New => ("可入账", 0x4dd0b8),
+                                    Status::Possible => ("疑似重复", 0xffda85),
+                                    Status::Manual => ("手动确认", 0xffda85),
+                                    Status::Conflict => ("编号冲突", 0xffa479),
+                                    Status::Existing => ("已经导入", theme::MUTED),
+                                    Status::Invalid => ("格式错误", 0xffa479),
+                                    Status::Review => ("待核对", 0xffda85),
+                                    Status::Skipped => ("已跳过", theme::MUTED),
                                 };
-                                let peer = item
-                                    .counterpart
-                                    .as_ref()
-                                    .map(|e| {
-                                        format!(
-                                            " · 对照 {} {} {} {}",
-                                            e.day,
-                                            money(e.fen.into()),
-                                            e.category,
-                                            e.note
-                                        )
-                                    })
-                                    .unwrap_or_default();
-                                div()
-                                    .w_full()
-                                    .debug_selector(move || format!("review-row-{i}"))
-                                    .h(px(78.))
-                                    .bg(rgb(if s.import_page.cursor == Some(i) {
-                                        theme::SELECTED
-                                    } else {
-                                        theme::SURFACE
-                                    }))
-                                    .border_b_1()
-                                    .border_color(rgb(theme::LINE))
-                                    .px_3()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
+                                let allowed = matches!(
+                                    item.status,
+                                    Status::New | Status::Possible | Status::Manual
+                                );
+                                let pair = |w, a: &str, b: &str| {
+                                    col(w).child(div().truncate().child(a.to_owned())).child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(div().truncate().child(format!(
-                                                "{}第 {} 行 · {} {}",
-                                                if s.import_page.cursor == Some(i) {
-                                                    "▶ "
-                                                } else {
-                                                    ""
-                                                },
-                                                c.line,
-                                                c.external_id,
-                                                label
-                                            )))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_color(rgb(if item.selected().is_none() {
-                                                        0xffda85
-                                                    } else {
-                                                        theme::MUTED
-                                                    }))
-                                                    .child(format!("{}{}", item.reason, peer)),
-                                            ),
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(rgb(theme::MUTED))
+                                            .child(b.to_owned()),
                                     )
-                                    .children(
-                                        [true, false]
-                                            .into_iter()
-                                            .filter(|keep| {
-                                                !*keep
-                                                    || matches!(
-                                                        item.status,
-                                                        Status::New
-                                                            | Status::Possible
-                                                            | Status::Manual
-                                                    )
-                                            })
-                                            .map(|keep| {
-                                                div()
-                                                    .id((if keep { "keep" } else { "skip" }, i))
-                                                    .debug_selector(move || {
-                                                        format!(
-                                                            "{}-{i}",
-                                                            if keep { "keep" } else { "skip" }
-                                                        )
-                                                    })
-                                                    .cursor_pointer()
-                                                    .p_2()
-                                                    .rounded_md()
-                                                    .bg(rgb(if item.selected() == Some(keep) {
-                                                        theme::SELECTED
-                                                    } else {
-                                                        theme::SURFACE
-                                                    }))
-                                                    .child(
-                                                        match (keep, item.selected() == Some(keep))
-                                                        {
-                                                            (true, true) => "已保留",
-                                                            (false, true) => "已跳过",
-                                                            (true, false) => "保留",
-                                                            _ => "跳过",
-                                                        },
-                                                    )
-                                                    .tip(
-                                                        s.hints()
-                                                            && s.import_page.cursor == Some(i),
-                                                        if keep { "F9" } else { "F10" },
-                                                    )
-                                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                                        if !s.busy {
-                                                            if let Some(p) =
-                                                                s.import_page.preview.as_mut()
-                                                            {
-                                                                let _ = p.choose(i, keep);
-                                                            }
-                                                            cx.notify();
-                                                        }
-                                                    }))
-                                                    .apply(|el| {
-                                                        crate::motion::feedback(
-                                                            el,
-                                                            if item.selected() == Some(keep) {
-                                                                theme::SELECTED
-                                                            } else {
-                                                                theme::SURFACE
-                                                            },
-                                                        )
-                                                    })
+                                };
+                                let row = grid()
+                                    .debug_selector(move || format!("review-row-{i}"))
+                                    .h(px(64.))
+                                    .when(active, |d| d.bg(rgb(theme::SELECTED)));
+                                let row = match &c.state {
+                                    Outcome::Ready(e) => {
+                                        let (sign, tone) = match &c.event {
+                                            Some(ImportEvent::Transfer) => ("转账 ", theme::INK),
+                                            Some(ImportEvent::Refund(_)) => ("退款 ", theme::BRAND),
+                                            None if e.income => ("+", 0x4dd0b8),
+                                            None => ("−", 0xffa479),
+                                        };
+                                        let merchant =
+                                            e.merchant.as_deref().filter(|m| !m.is_empty());
+                                        row.child(pair(
+                                            2.,
+                                            merchant.unwrap_or(if e.note.is_empty() {
+                                                "无说明"
+                                            } else {
+                                                &e.note
                                             }),
-                                    )
+                                            if merchant.is_some() { &e.note } else { "" },
+                                        ))
+                                        .child(pair(
+                                            1.2,
+                                            &e.day,
+                                            e.occurred_time.as_deref().unwrap_or(""),
+                                        ))
+                                        .child(col(1.).truncate().child(e.category.clone()))
+                                        .child(
+                                            col(1.)
+                                                .text_color(rgb(tone))
+                                                .truncate()
+                                                .child(format!("{sign}{}", money(e.fen.into()))),
+                                        )
+                                    }
+                                    _ => row
+                                        .child(pair(2., &format!("第 {} 行", c.line), &item.reason))
+                                        .child(col(1.2).child("—"))
+                                        .child(col(1.).child("—"))
+                                        .child(col(1.).child("—")),
+                                };
+                                let selected = item.selected();
+                                let keep = allowed && selected != Some(true);
+                                let enabled = allowed || selected.is_none();
+                                let choice = |keep: bool, label: &'static str| {
+                                    div()
+                                        .id((if keep { "keep" } else { "skip" }, i))
+                                        .debug_selector(move || {
+                                            format!("{}-{i}", if keep { "keep" } else { "skip" })
+                                        })
+                                        .role(Role::Button)
+                                        .aria_label(format!(
+                                            "第 {} 行{}",
+                                            c.line,
+                                            if keep { "保留" } else { "跳过" }
+                                        ))
+                                        .p_1()
+                                        .rounded_md()
+                                        .child(label)
+                                        .tip(active && s.hints(), if keep { "F9" } else { "F10" })
+                                        .when(enabled, |d| {
+                                            d.cursor_pointer()
+                                                .hover(|d| d.bg(rgb(theme::NAV)))
+                                                .on_click(cx.listener(move |s, _, _, cx| {
+                                                    if !s.busy
+                                                        && !s.import_page.confirm
+                                                        && let Some(p) =
+                                                            s.import_page.preview.as_mut()
+                                                    {
+                                                        let _ = p.choose(i, keep);
+                                                        cx.notify()
+                                                    }
+                                                }))
+                                        })
+                                        .when(!enabled, |d| d.opacity(0.4))
+                                };
+                                row.child(
+                                    col(1.)
+                                        .id(("row-info", i))
+                                        .cursor_pointer()
+                                        .text_color(rgb(color))
+                                        .child(div().truncate().child(status))
+                                        .child(div().text_xs().child(if active {
+                                            "收起 ›"
+                                        } else {
+                                            "详情 ›"
+                                        }))
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            s.import_page.cursor = (!active).then_some(i);
+                                            cx.notify()
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(72.))
+                                        .flex()
+                                        .items_center()
+                                        .child(choice(
+                                            keep,
+                                            if selected == Some(true) { "☑" } else { "☐" },
+                                        ))
+                                        .when(allowed && selected.is_none(), |d| {
+                                            d.child(choice(false, "跳过"))
+                                        }),
+                                )
                             })
                             .collect()
                     }),
@@ -1298,6 +1316,50 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                 .w_full()
                 .track_scroll(&self.import_page.scroll)
                 .flex_1(),
+            )
+            .when_some(
+                self.import_page.cursor.and_then(|i| p.items.get(i)),
+                |panel, item| {
+                    let c = &item.source;
+                    let peer = item
+                        .counterpart
+                        .as_ref()
+                        .map(|e| {
+                            format!(
+                                " · 对照 {} {} {} {}",
+                                e.day,
+                                money(e.fen.into()),
+                                e.category,
+                                e.note
+                            )
+                        })
+                        .unwrap_or_default();
+                    let info = match &c.state {
+                        Outcome::Ready(e) => format!(
+                            "{} {} {} {}",
+                            e.merchant.as_deref().unwrap_or(""),
+                            e.note,
+                            e.category,
+                            money(e.fen.into())
+                        ),
+                        _ => String::new(),
+                    };
+                    panel.child(
+                        div()
+                            .id("review-detail")
+                            .max_h(px(112.))
+                            .overflow_y_scroll()
+                            .p_3()
+                            .bg(rgb(theme::SURFACE))
+                            .text_sm()
+                            .child(format!("第 {} 行 · {}　{}", c.line, c.external_id, info))
+                            .child(
+                                div()
+                                    .text_color(rgb(theme::MUTED))
+                                    .child(format!("{}{peer}", item.reason)),
+                            ),
+                    )
+                },
             )
     }
 }

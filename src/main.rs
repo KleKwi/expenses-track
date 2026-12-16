@@ -3810,7 +3810,13 @@ mod native_ui {
             cx.simulate_keystrokes("ctrl-o escape");
             cx.run_until_parked();
             assert!(!cx.did_prompt_for_paths());
-            assert!(cx.debug_bounds("skip-1").is_some());
+            view.read_with(cx, |s, _| {
+                assert_eq!(
+                    s.import_page.preview.as_ref().unwrap().items[1].selected(),
+                    Some(false)
+                )
+            });
+            assert!(cx.debug_bounds("keep-1").is_some());
             click(cx, "pick-import");
             click(cx, "replace-preview");
             assert!(cx.did_prompt_for_paths());
