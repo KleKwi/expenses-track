@@ -1186,6 +1186,8 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                                     })
                                     .unwrap_or_default();
                                 div()
+                                    .w_full()
+                                    .debug_selector(move || format!("review-row-{i}"))
                                     .h(px(78.))
                                     .bg(rgb(if s.import_page.cursor == Some(i) {
                                         theme::SELECTED
@@ -1293,6 +1295,7 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                             .collect()
                     }),
                 )
+                .w_full()
                 .track_scroll(&self.import_page.scroll)
                 .flex_1(),
             )

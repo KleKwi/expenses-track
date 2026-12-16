@@ -3872,6 +3872,13 @@ mod native_ui {
                 cx.run_until_parked();
                 let last = cx.debug_bounds("import-stat-3").unwrap();
                 let action = cx.debug_bounds("skip-0").unwrap();
+                let first = cx.debug_bounds("review-row-0").unwrap();
+                let next = cx.debug_bounds("review-row-1").unwrap();
+                assert_eq!(first.right(), next.right());
+                assert!(
+                    (first.right() - last.right()).abs() <= px(1.),
+                    "{width} {first:?} {last:?}"
+                );
                 assert!(
                     last.right() <= px(width)
                         && last.bottom() <= action.top()
