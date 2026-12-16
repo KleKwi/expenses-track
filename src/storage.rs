@@ -268,6 +268,10 @@ impl std::ops::Deref for Row {
 }
 #[derive(Clone)]
 pub enum Change {
+    RestoreDeleted {
+        revision: i64,
+        ids: Vec<String>,
+    },
     Bulk {
         revision: i64,
         ids: Vec<String>,
@@ -285,6 +289,7 @@ impl Ledger {
             Change::CreateSpecial(id, e, event) => self
                 .save_event(&id, &e, Some(&event))
                 .map_err(write_failure),
+            Change::RestoreDeleted { revision, ids } => self.restore_deleted(revision, ids),
             Change::Replace(row, e) => self.modify(&row, Some(&e)),
             Change::Delete(row) => self.modify(&row, None),
             Change::Bulk {
@@ -293,6 +298,49 @@ impl Ledger {
                 category_id,
             } => self.bulk(revision, ids, category_id),
         }
+    }
+    fn restore_deleted(
+        &mut self,
+        revision: i64,
+        ids: Vec<String>,
+    ) -> std::result::Result<(), Failure> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(write_failure)?;
+        Self::pick_deleted(&tx, revision, &ids)?;
+        // Parent purchases must be active before refund triggers check totals and category.
+        for linked in [false, true] {
+            tx.execute("UPDATE entries SET deleted_at=NULL,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id IN picked AND (original_id IS NOT NULL)=?1",[linked]).map_err(write_failure)?;
+        }
+        tx.execute_batch("DROP TABLE temp.picked; UPDATE ledger_meta SET revision=revision+1")
+            .map_err(write_failure)?;
+        tx.commit().map_err(write_failure)
+    }
+    fn pick_deleted(
+        tx: &rusqlite::Transaction<'_>,
+        revision: i64,
+        ids: &[String],
+    ) -> std::result::Result<(), Failure> {
+        if ids.is_empty()
+            || tx
+                .query_row("SELECT revision FROM ledger_meta", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(write_failure)?
+                != revision
+        {
+            return Err(Failure::Conflict);
+        }
+        tx.execute_batch("CREATE TEMP TABLE picked(id TEXT PRIMARY KEY)")
+            .map_err(write_failure)?;
+        let mut add=tx.prepare("INSERT OR IGNORE INTO picked SELECT id FROM entries WHERE id=?1 AND deleted_at IS NOT NULL").map_err(write_failure)?;
+        for id in ids {
+            if add.execute([id]).map_err(write_failure)? != 1 {
+                return Err(Failure::Conflict);
+            }
+        }
+        Ok(())
     }
     fn bulk(
         &mut self,
@@ -1066,7 +1114,26 @@ mod tests {
                 .all(|r| r.category == "交通" && r.version == 2)
         );
         assert!(db.bulk(rev, all.clone(), None).is_err());
-        db.bulk(rev + 1, all, None).unwrap();
+        db.bulk(rev + 1, all.clone(), None).unwrap();
+        assert!(matches!(
+            db.restore_deleted(rev + 1, all.clone()),
+            Err(Failure::Conflict)
+        ));
+        assert!(matches!(
+            db.restore_deleted(rev + 2, vec!["other".into(), "refund".into()]),
+            Err(Failure::RefundConstraint)
+        ));
+        assert_eq!(db.search(&Filter::default()).unwrap().count, 0);
+        db.apply(Change::RestoreDeleted {
+            revision: rev + 2,
+            ids: all.clone(),
+        })
+        .unwrap();
+        let restored = db.search(&Filter::default()).unwrap();
+        assert_eq!(restored.count, 3);
+        assert!(restored.rows.iter().all(|r| r.version == 4));
+        assert!(db.restore_deleted(rev + 3, all.clone()).is_err());
+        db.bulk(rev + 3, all, None).unwrap();
         assert_eq!(db.search(&Filter::default()).unwrap().count, 0);
         drop(db);
         std::fs::remove_file(p).unwrap();
