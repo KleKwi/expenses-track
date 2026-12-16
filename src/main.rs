@@ -2,6 +2,7 @@ mod assistant;
 mod bulk;
 mod charts;
 mod icons;
+mod stats_page;
 use icons::{Icon, icon};
 mod composer;
 mod motion;
@@ -287,6 +288,7 @@ trait KeyTip: ParentElement + Styled + Sized {
 }
 impl<T: ParentElement + Styled> KeyTip for T {}
 struct Desktop {
+    stats: stats_page::Stats,
     keys: KeyHints,
     page_motion: motion::PageFade,
     overlays: OverlayMotion,
@@ -362,6 +364,9 @@ impl Desktop {
             return;
         }
         self.switch_page(page);
+        if page == Page::Statistics && !self.preview() {
+            self.load_stats(cx);
+        }
         if !self.preview() && matches!(page, Page::Overview | Page::Ledger) {
             self.request(None, cx);
         }
@@ -1569,7 +1574,8 @@ impl Render for Desktop {
                     .text_color(rgb(theme::INK))
                     .child("小账本"),
             );
-        for (index, page) in Page::ALL.into_iter().enumerate() {
+        for index in [0, 1, 5, 3, 4] {
+            let page = Page::ALL[index];
             if page == Page::Assistant {
                 continue;
             }
@@ -1598,6 +1604,7 @@ impl Render for Desktop {
                                 Page::Overview => Icon::Grid,
                                 Page::Ledger => Icon::Receipt,
                                 Page::Import => Icon::Upload,
+                                Page::Statistics => Icon::Chart,
                                 _ => Icon::Settings,
                             },
                             if active { theme::BRAND } else { 0xc3cde0 },
@@ -1622,7 +1629,7 @@ impl Render for Desktop {
                     )
                     .tip(
                         self.hints(),
-                        ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"][index],
+                        ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6"][index],
                     )
                     .apply(|el| {
                         motion::button(
@@ -1985,6 +1992,7 @@ impl Render for Desktop {
                         let message = match self.page {
                             Page::Overview if self.preview() => "验证模式 · 不写入账本",
                             Page::Overview => self.status.as_str(),
+                            Page::Statistics => self.stats.message.as_str(),
                             Page::Ledger if self.probe => {
                                 "性能验证 · 10,000 笔合成流水，不写入账本"
                             }
@@ -2008,9 +2016,10 @@ impl Render for Desktop {
                             .px_4()
                             .py_2()
                             .child(message.to_owned());
-                        if (self.page == Page::Import
-                            && self.import_page.message.is_empty()
-                            && self.import_page.preview.is_none())
+                        if (self.page == Page::Statistics && message.is_empty())
+                            || (self.page == Page::Import
+                                && self.import_page.message.is_empty()
+                                && self.import_page.preview.is_none())
                             || (show_summary
                                 && message
                                     == format!(
@@ -2055,6 +2064,9 @@ impl Render for Desktop {
                     })
                     .when(self.page == Page::Import && !self.preview(), |p| {
                         p.child(self.import_panel(cx))
+                    })
+                    .when(self.page == Page::Statistics, |p| {
+                        p.child(self.stats_panel(cx))
                     })
                     .when(self.page == Page::Overview, |panel| {
                         panel
@@ -3007,6 +3019,7 @@ mod native_ui {
                     worker: Some(worker.clone()),
                     month: 0,
                     overview: None,
+                    stats: Default::default(),
                     ledger_stats: Default::default(),
                     rows: vec![],
                     filters: Filters::new(cx),
@@ -4703,7 +4716,7 @@ mod native_ui {
     #[test]
     fn keyboard_pages_respect_open_draft() {
         with_window(|_, view, cx| {
-            for i in [1, 2, 3, 4, 0] {
+            for i in [1, 2, 3, 4, 5, 0] {
                 cx.simulate_keystrokes(&format!("ctrl-{}", i + 1));
                 cx.run_until_parked();
                 view.read_with(cx, |s, _| {
@@ -5163,6 +5176,7 @@ fn main() {
                     let view=cx.weak_entity();
                     window.on_window_should_close(cx,move |w,cx|view.update(cx,|s,cx|s.allow_close(w,cx)).unwrap_or(true));
                     let mut ui = Desktop {
+                        stats:Default::default(),
                         worker,
 keys:Default::default(),page_motion:Default::default(),overlays:Default::default(),                        month:0,overview:None,ledger_stats:Default::default(),rows: vec![],filters:Filters::new(cx),applied:Filter::default(),bulk:Default::default(),selected_row:None,ledger_scroll:Default::default(),pages:1,catalog:Default::default(),
                         busy: false,

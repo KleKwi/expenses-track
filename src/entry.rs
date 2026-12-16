@@ -312,7 +312,7 @@ impl Desktop {
                 && !mods.alt
                 && !mods.platform
                 && !mods.function
-                && matches!(key, "1" | "2" | "3" | "4" | "5")
+                && matches!(key, "1" | "2" | "3" | "4" | "5" | "6")
             {
                 let Some(owner) = owner.upgrade() else { return };
                 let s = owner.read(cx);

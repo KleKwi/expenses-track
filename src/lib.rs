@@ -14,15 +14,17 @@ pub enum Page {
     Assistant,
     Import,
     Settings,
+    Statistics,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Ledger,
         Self::Assistant,
         Self::Import,
         Self::Settings,
+        Self::Statistics,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -31,6 +33,7 @@ impl Page {
             Self::Assistant => "AI 助手",
             Self::Import => "导入中心",
             Self::Settings => "设置",
+            Self::Statistics => "统计",
         }
     }
 }
@@ -40,6 +43,6 @@ fn navigation_matches_desktop_design() {
     assert_eq!(Page::default(), Page::Overview);
     assert_eq!(
         Page::ALL.map(Page::title),
-        ["总览", "账单", "AI 助手", "导入中心", "设置"]
+        ["总览", "账单", "AI 助手", "导入中心", "设置", "统计"]
     );
 }

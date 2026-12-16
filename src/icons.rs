@@ -3,6 +3,7 @@ use gpui::{prelude::*, *};
 pub enum Icon {
     Wallet,
     Grid,
+    Chart,
     Receipt,
     Upload,
     Settings,
@@ -17,6 +18,12 @@ pub fn icon(kind: Icon, ink: u32) -> impl IntoElement {
         |_, _, _| (),
         move |b, _, w, _| {
             let lines: &[&[(i8, i8)]] = match kind {
+                Icon::Chart => &[
+                    &[(2, 2), (2, 16), (16, 16)],
+                    &[(5, 12), (5, 9)],
+                    &[(9, 12), (9, 4)],
+                    &[(13, 12), (13, 7)],
+                ],
                 Icon::Left => &[&[(11, 4), (6, 9), (11, 14)]],
                 Icon::Right => &[&[(7, 4), (12, 9), (7, 14)]],
                 Icon::Plus => &[&[(3, 9), (15, 9)], &[(9, 3), (9, 15)]],
