@@ -1996,14 +1996,17 @@ impl Render for Desktop {
                             .px_4()
                             .py_2()
                             .child(message.to_owned());
-                        if (show_summary
-                            && message
-                                == format!(
-                                    "共 {} 笔　收入 {}　净支出 {}",
-                                    totals.count,
-                                    yuan(totals.income),
-                                    yuan(totals.expense)
-                                ))
+                        if (self.page == Page::Import
+                            && self.import_page.message.is_empty()
+                            && self.import_page.preview.is_none())
+                            || (show_summary
+                                && message
+                                    == format!(
+                                        "共 {} 笔　收入 {}　净支出 {}",
+                                        totals.count,
+                                        yuan(totals.income),
+                                        yuan(totals.expense)
+                                    ))
                             || self.page == Page::Overview
                                 && !self.preview()
                                 && self.overview.as_ref().is_some_and(|m| {

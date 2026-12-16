@@ -870,7 +870,9 @@ impl Desktop {
                     .bg(rgb(theme::SURFACE))
             };
             let upload = card()
-                .flex_1()
+                .w(px(531.))
+                .max_w_full()
+                .flex_grow(1.77)
                 .min_w(px(360.))
                 .child(
                     div()
@@ -916,7 +918,11 @@ impl Desktop {
                                 .child("文件仅在本机解析，确认后才会写入账本。"),
                         ),
                 );
-            let mut formats = card().w(px(340.)).max_w_full().child("本月导入");
+            let mut formats = card()
+                .w(px(300.))
+                .max_w_full()
+                .flex_grow(1.)
+                .child("本月导入");
             formats = match &self.import_page.overview {
                 None => formats.child("正在读取…"),
                 Some(Err(_)) => formats.child("读取失败，请重新进入导入中心"),
