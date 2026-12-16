@@ -82,7 +82,16 @@ pub(super) struct ImportPage {
     pub(super) closing: bool,
     loading: PreviewTask,
     history: Option<(u32, Vec<expenses_track::storage::History>)>,
+    detail_title: String,
     details: Option<Vec<expenses_track::storage::Posting>>,
+}
+fn batch_title(h: &expenses_track::storage::History) -> String {
+    let period = match &h.period {
+        Some((a, b)) if a == b => a.clone(),
+        Some((a, b)) => format!("{a} 至 {b}"),
+        None => "无入账日期".into(),
+    };
+    format!("{} · {period}", h.source)
 }
 impl ImportPage {
     pub(super) fn route(&self) -> &'static str {
@@ -291,6 +300,7 @@ impl Desktop {
             return;
         };
         let id = row.id.clone();
+        self.import_page.detail_title = batch_title(row);
         self.import_page.batch_cursor = Some(i);
         self.fetch_history(
             |w| w.batch_rows(id),
@@ -360,25 +370,75 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         if let Some(details) = &self.import_page.details {
+            let posted = details.iter().filter(|p| p.action.is_ok()).count();
             return panel
+                .max_w(px(840.))
+                .mx_auto()
+                .w_full()
+                .bg(rgb(theme::SURFACE))
+                .border_1()
+                .border_color(rgb(theme::LINE))
+                .rounded(px(theme::RADIUS))
+                .p_3()
+                .gap_2()
                 .child(
-                    div().flex().child(
-                        self.statement_button(
-                            "history-back",
-                            if self.import_page.from_recent {
-                                "返回导入 Esc"
-                            } else {
-                                "返回批次列表 Esc"
-                            },
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("批次详情"),
                         )
-                        .on_click(cx.listener(|s, _, _, cx| s.back_history(cx)))
-                        .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
-                    ),
+                        .child(
+                            self.statement_button("batch-ledger", "查看账单 ›")
+                                .on_click(
+                                    cx.listener(|s, _, _, cx| s.navigate(super::Page::Ledger, cx)),
+                                )
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
+                        )
+                        .child(
+                            self.statement_button(
+                                "history-back",
+                                if self.import_page.from_recent {
+                                    "返回导入 Esc"
+                                } else {
+                                    "返回批次列表 Esc"
+                                },
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx)))
+                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
+                        ),
                 )
-                .child(div().child("批次流水").tip(
-                    self.hints(),
-                    "F7 上一行 · F8 下一行 · Ctrl+PgUp 首行 · Ctrl+PgDn 末行",
-                ))
+                .child(
+                    div()
+                        .debug_selector(|| "batch-summary".into())
+                        .bg(rgb(theme::SELECTED))
+                        .rounded_md()
+                        .px_3()
+                        .py_2()
+                        .child(
+                            div()
+                                .truncate()
+                                .child(self.import_page.detail_title.clone()),
+                        )
+                        .child(format!(
+                            "已入账 {posted} 笔　跳过 {} 行",
+                            details.len() - posted
+                        )),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child("以下为导入时的快照，跳过的记录未计入收支。")
+                        .tip(
+                            self.hints(),
+                            "F7 上一行 · F8 下一行 · Ctrl+PgUp 首行 · Ctrl+PgDn 末行",
+                        ),
+                )
                 .child(
                     uniform_list(
                         "batch-lines",
@@ -601,6 +661,11 @@ impl Desktop {
                         }) => {
                             s.import_page = ImportPage {
                                 message: format!("同一文件已导入，本次新增 0 笔 · 历史批次 {id}"),
+                                detail_title: history
+                                    .iter()
+                                    .find(|h| h.id == id)
+                                    .map(batch_title)
+                                    .unwrap_or_else(|| format!("历史批次 {id}")),
                                 history: Some((0, history)),
                                 details: Some(details),
                                 ..Default::default()
@@ -1019,7 +1084,7 @@ div().id(("recent-import",i)).cursor_pointer().border_t_1().border_color(rgb(the
 if s.busy||s.uncertain||s.draft.is_some()||s.page!=super::Page::Import||s.import_page.route()!="import"||s.import_page.loading.0.is_some(){return;}
 let Some(Ok(data))=&s.import_page.overview else{return};
 if !data.recent.get(i).is_some_and(|h|h.id==id){return;}
-s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new()));p.from_recent=true;p.detail_cursor=None;p.detail_scroll=Default::default();p.details=Some(lines);},cx);
+let title=batch_title(&data.recent[i]);s.fetch_history(|w|w.batch_rows(id.clone()),move |p,lines|{p.detail_title=title;p.history=Some((0,Vec::new()));p.from_recent=true;p.detail_cursor=None;p.detail_scroll=Default::default();p.details=Some(lines);},cx);
 })).apply(|d|crate::motion::feedback(d,theme::SURFACE))
 }))
 }),

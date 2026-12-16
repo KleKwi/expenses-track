@@ -4025,6 +4025,17 @@ mod native_ui {
             cx.simulate_keystrokes("f8 f2");
             cx.run_until_parked();
             assert!(cx.debug_bounds("history-back").is_some());
+            for (width, height) in [(720., 720.), (1024., 550.), (1440., 900.)] {
+                cx.simulate_resize(gpui::size(px(width), px(height)));
+                cx.run_until_parked();
+                let summary = cx.debug_bounds("batch-summary").unwrap();
+                let link = cx.debug_bounds("batch-ledger").unwrap();
+                assert!(
+                    link.bottom() <= summary.top()
+                        && summary.right() <= px(width)
+                        && summary.bottom() < px(height)
+                );
+            }
             for (key, index) in [
                 ("ctrl-pagedown", 2),
                 ("f8", 0),
