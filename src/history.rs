@@ -144,6 +144,7 @@ mod tests {
                 file_digest: None,
                 revision: db.revision().unwrap(),
                 rows: vec![super::super::Posting {
+                    source_category: None,
                     event: None,
                     line: c.line as i64,
                     account: c.account,
@@ -186,6 +187,7 @@ mod tests {
             rows: rows
                 .into_iter()
                 .map(|c| super::super::Posting {
+                    source_category: None,
                     event: None,
                     line: c.line as i64,
                     account: c.account,

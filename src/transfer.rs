@@ -521,6 +521,7 @@ mod tests {
                 revision: db.revision().unwrap(),
                 rows: (1..=31)
                     .map(|n| Posting {
+                        source_category: None,
                         event: None,
                         line: n,
                         account: "wechat:pay".into(),
@@ -614,6 +615,7 @@ mod tests {
                 file_digest: None,
                 revision: source.revision().unwrap(),
                 rows: vec![Posting {
+                    source_category: None,
                     event: None,
                     line: 1,
                     account: "@source".into(),

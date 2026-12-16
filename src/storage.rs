@@ -1809,6 +1809,7 @@ mod tests {
             file_digest: None,
             revision: 0,
             rows: vec![Posting {
+                source_category: None,
                 event: None,
                 line: 3,
                 account: "a".into(),

@@ -20,8 +20,30 @@ pub struct Item {
     pub reason: String,
     pub counterpart: Option<Entry>,
     selected: Option<bool>,
+    category_override: Option<String>,
 }
 impl Item {
+    pub fn editable_category(&self) -> Option<&str> {
+        if self.source.event.is_some()
+            || self.source.account == super::transfer::LOCAL
+            || !matches!(self.status, Status::New | Status::Possible | Status::Manual)
+        {
+            return None;
+        }
+        match &self.source.state {
+            Outcome::Ready(e) => Some(self.category_override.as_deref().unwrap_or(&e.category)),
+            _ => None,
+        }
+    }
+    pub fn set_category(&mut self, name: &str) -> Result<()> {
+        if self.editable_category().is_none() || name.trim().is_empty() {
+            return Err("该行不能修改分类".into());
+        }
+        if let Outcome::Ready(e) = &self.source.state {
+            self.category_override = (e.category != name).then(|| name.to_owned());
+        }
+        Ok(())
+    }
     pub fn selected(&self) -> Option<bool> {
         self.selected
     }
@@ -113,7 +135,13 @@ impl Preview {
         for i in &self.items {
             let c = &i.source;
             let action = match (&c.state, i.selected) {
-                (Outcome::Ready(e), Some(true)) => Ok(e.clone()),
+                (Outcome::Ready(e), Some(true)) => {
+                    let mut posted = e.clone();
+                    if let Some(name) = &i.category_override {
+                        posted.category = name.clone();
+                    }
+                    Ok(posted)
+                }
                 (_, Some(false)) => Err(if i.reason.is_empty() {
                     "用户跳过".into()
                 } else {
@@ -122,6 +150,12 @@ impl Preview {
                 _ => return Err("无效选择".into()),
             };
             rows.push(Posting {
+                source_category: match &c.state {
+                    Outcome::Ready(e) if action.is_ok() && i.category_override.is_some() => {
+                        Some(e.category.clone())
+                    }
+                    _ => None,
+                },
                 event: if action.is_ok() {
                     c.event.clone()
                 } else {
@@ -192,7 +226,7 @@ impl Ledger {
         let mut original = HashMap::new();
         let mut live = HashMap::new();
         let mut lines = HashMap::new();
-        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,category,amount_fen,note,kind,NULL,original_account,original_external_id,merchant,occurred_time FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
+        let mut q=tx.prepare("SELECT entry_id,kind='income',occurred_day,coalesce(source_category,category),amount_fen,note,kind,NULL,original_account,original_external_id,merchant,occurred_time FROM import_rows WHERE account=?1 AND external_id=?2 AND entry_id IS NOT NULL AND account<>'' AND external_id<>''")?;
         for c in &rows {
             if let Outcome::Ready(e) = &c.state {
                 lines.insert(c.line, e);
@@ -318,6 +352,7 @@ if purged.contains(&c.line){return (Status::Conflict,"该本地编号已彻底�
             .into_iter()
             .zip(details)
             .map(|(source, (status, reason, counterpart, selected))| Item {
+                category_override: None,
                 source,
                 status,
                 reason,
@@ -352,6 +387,33 @@ fn read_peer(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Entry)> {
 mod tests {
     use super::*;
     use crate::import::{ledger_v1, read_csv};
+    #[test]
+    fn classification_preserves_source_and_receipt() {
+        let path = super::super::tests::temp();
+        let mut db = Ledger::open(&path).unwrap();
+        let sample = || {
+            crate::import::alipay::decode(crate::import::alipay::tests::sample().as_bytes())
+                .unwrap()
+        };
+        let mut p = db.preview(sample()).unwrap();
+        let original = p.items[0].editable_category().unwrap().to_owned();
+        let new = if original == "交通" {
+            "购物"
+        } else {
+            "交通"
+        };
+        p.items[0].set_category(new).unwrap();
+        let mut b = p.batch().unwrap();
+        assert_eq!(b.rows[0].source_category.as_ref(), Some(&original));
+        assert_eq!(b.rows[0].action.as_ref().unwrap().category, new);
+        db.post_batch(&b).unwrap();
+        assert_eq!(db.post_batch(&b).unwrap(), super::super::Receipt::Replayed);
+        b.rows[0].source_category = None;
+        assert!(db.post_batch(&b).is_err());
+        let mut again = db.preview(sample()).unwrap();
+        assert_eq!(again.items[0].status, Status::Existing);
+        assert!(again.items[0].set_category(new).is_err());
+    }
     #[test]
     fn mixed_files_post_only_confirmed_source_rows() {
         use crate::import::{alipay, decode_workbook, wallet_sheet};

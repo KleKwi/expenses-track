@@ -8,6 +8,7 @@ pub enum ImportEvent {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Posting {
+    pub source_category: Option<String>,
     pub event: Option<ImportEvent>,
     pub line: i64,
     pub account: String,
@@ -29,10 +30,11 @@ pub enum Receipt {
 }
 
 fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Posting>> {
-    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id,merchant,occurred_time FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
+    let mut q=db.prepare("SELECT source_line,account,external_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id,merchant,occurred_time,source_category FROM import_rows WHERE batch_id=?1 ORDER BY source_line")?;
     q.query_map([id], |r| {
         let reason: String = r.get(3)?;
         Ok(Posting {
+            source_category: r.get(13)?,
             event: match r.get::<_, Option<String>>(4)?.as_deref() {
                 Some("transfer") => Some(ImportEvent::Transfer),
                 Some("refund") => Some(ImportEvent::Refund(
@@ -136,7 +138,7 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
         params![b.id, b.revision,b.file_digest.as_ref().map(|d|d.as_slice()),b.format.map(|f|f.code())],
     )?;
     let mut entry=db.prepare("INSERT INTO entries(id,kind,amount_fen,occurred_day,category_id,note,origin,original_id,merchant,occurred_time) VALUES(coalesce(?6,lower(hex(randomblob(16)))),?1,?2,?3,(SELECT id FROM categories WHERE direction=CASE WHEN ?1='income' THEN 'income' ELSE 'expense' END AND name=?4 AND active=1),?5,'import',?7,?8,?9) RETURNING id")?;
-    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id,merchant,occurred_time) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12,?13,?14)")?;
+    let mut snapshot=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,entry_id,reason,kind,amount_fen,occurred_day,category,note,original_account,original_external_id,merchant,occurred_time,source_category) VALUES(?1,?2,?3,?4,?5,'',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)")?;
     let mut skip=db.prepare("INSERT INTO import_rows(batch_id,source_line,account,external_id,reason) VALUES(?1,?2,?3,?4,?5)")?;
     // 原单先写入，回执仍按源行号读取。
     let linked = |p: &&Posting| matches!(p.event, Some(ImportEvent::Refund(Some(_))));
@@ -146,6 +148,11 @@ fn insert_rows(db: &Connection, b: &Batch) -> rusqlite::Result<()> {
         .filter(|p| !linked(p))
         .chain(b.rows.iter().filter(linked))
     {
+        if p.source_category.is_some()
+            && (p.action.is_err() || p.event.is_some() || p.account == super::transfer::LOCAL)
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         if p.event.is_some() && p.action.is_err() {
             return Err(rusqlite::Error::InvalidQuery);
         }
@@ -197,7 +204,8 @@ Some((account,id))=>Some(db.query_row("SELECT entry_id FROM import_rows WHERE ac
                     parent.map(|x| &x.0),
                     parent.map(|x| &x.1),
                     e.merchant,
-                    e.occurred_time
+                    e.occurred_time,
+                    p.source_category
                 ])?;
             }
             Err(reason) => {
@@ -215,6 +223,7 @@ mod tests {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();
         let make = |line: i64, event: Option<ImportEvent>| Posting {
+            source_category: None,
             line,
             account: "source".into(),
             external_id: line.to_string(),
@@ -273,6 +282,7 @@ mod tests {
             revision: 0,
             rows: (1..=3)
                 .map(|line| Posting {
+                    source_category: None,
                     line,
                     event: None,
                     account: "wechat:pay".into(),
@@ -342,6 +352,7 @@ mod tests {
         let path = super::super::tests::temp();
         let mut db = Ledger::open(&path).unwrap();
         let p = Posting {
+            source_category: None,
             event: None,
             line: 3,
             account: "a".into(),
