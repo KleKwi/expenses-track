@@ -39,6 +39,76 @@ pub fn ring(values: Vec<i128>, total: i128) -> impl IntoElement {
     .size(px(165.))
 }
 
+pub fn comparison(now: Vec<i128>, prior: Vec<i128>, low: i128, high: i128) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, w, _| {
+            let y = |v: i128| {
+                b.top()
+                    + px(5.)
+                    + (b.size.height - px(10.)) * ((high - v) as f32 / (high - low).max(1) as f32)
+            };
+            for v in [high, (high + low) / 2, low, 0] {
+                w.paint_quad(fill(
+                    Bounds::new(point(b.left(), y(v)), size(b.size.width, px(1.))),
+                    rgb(if v == 0 {
+                        crate::theme::MUTED
+                    } else {
+                        crate::theme::LINE
+                    }),
+                ));
+            }
+            let step = b.size.width / now.len().saturating_sub(1).max(1) as f32;
+            for (values, dashed, color) in [(&prior, true, 0xabb7ce), (&now, false, 0x608cff)] {
+                let mut line = PathBuilder::stroke(px(if dashed { 1.5 } else { 2.5 }));
+                for (i, &v) in values.iter().enumerate() {
+                    let p = point(
+                        if now.len() == 1 {
+                            b.center().x
+                        } else {
+                            b.left() + step * i as f32
+                        },
+                        y(v),
+                    );
+                    if i == 0 {
+                        line.move_to(p)
+                    } else if dashed {
+                        let height = y(values[i - 1]);
+                        let n = (f32::from(step).hypot(f32::from(p.y - height)) / 9.)
+                            .ceil()
+                            .max(1.) as usize;
+                        let at = |k: f32| point(p.x - step + step * k, height + (p.y - height) * k);
+                        for j in 0..n {
+                            line.move_to(at(j as f32 / n as f32));
+                            line.line_to(at((j as f32 + 0.55) / n as f32));
+                        }
+                    } else {
+                        line.line_to(p)
+                    }
+                    if values.len() == 1 || (!dashed && now.len() <= 31) {
+                        w.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    point(p.x - px(3.), p.y - px(3.)),
+                                    size(px(6.), px(6.)),
+                                ),
+                                rgb(color),
+                            )
+                            .corner_radii(px(3.)),
+                        );
+                    }
+                }
+                if values.len() > 1
+                    && let Ok(path) = line.build()
+                {
+                    w.paint_path(path, rgb(color));
+                }
+            }
+        },
+    )
+    .w_full()
+    .h(px(146.))
+}
 pub fn trend(values: Vec<i128>) -> impl IntoElement {
     canvas(
         |_, _, _| (),

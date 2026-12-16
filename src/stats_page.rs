@@ -8,6 +8,58 @@ pub(super) struct Stats {
     yoy: bool,
     data: Option<Report>,
 }
+fn series(
+    span: &expenses_track::storage::statistics::Span,
+    daily: &std::collections::BTreeMap<String, i128>,
+    monthly: bool,
+) -> (Vec<String>, Vec<i128>) {
+    let mut labels = vec![];
+    let mut values = vec![];
+    let mut y = span.start[..4].parse::<i32>().unwrap();
+    let mut m = span.start[5..7].parse::<u32>().unwrap();
+    let mut d = span.start[8..].parse::<u32>().unwrap();
+    loop {
+        let key = format!("{y:04}-{m:02}-{d:02}");
+        if key > span.end {
+            break;
+        }
+        if monthly {
+            let end = format!("{y:04}-{m:02}-31").min(span.end.clone());
+            labels.push(format!("{m}月"));
+            values.push(daily.range(key..=end).map(|(_, v)| *v).sum());
+            if m == 12 {
+                y += 1;
+                m = 1
+            } else {
+                m += 1
+            }
+            d = 1;
+            if y > 9999 {
+                break;
+            }
+        } else {
+            labels.push(format!("{m}/{d}"));
+            values.push(*daily.get(&key).unwrap_or(&0));
+            if key == span.end {
+                break;
+            }
+            (y, m, d) = calendar::adjacent((y, m, d), true);
+        }
+    }
+    (labels, values)
+}
+#[core::prelude::v1::test]
+fn signed_leap_series() {
+    let span = expenses_track::storage::statistics::Span {
+        start: "2024-02-28".into(),
+        end: "2024-03-01".into(),
+        days: 3,
+    };
+    let daily =
+        std::collections::BTreeMap::from([("2024-02-29".into(), -5), ("2024-03-01".into(), 3)]);
+    assert_eq!(series(&span, &daily, false).1, [0, -5, 3]);
+    assert_eq!(series(&span, &daily, true).1, [-5, 3]);
+}
 fn change(now: i128, prior: i128) -> String {
     if prior <= 0 {
         return "对比期无正值".into();
@@ -137,7 +189,96 @@ impl Desktop {
                     .child(div().text_color(rgb(theme::MUTED)).child(hint)),
             );
         }
-        body = body.child(tabs).child(cards);
+        let yearly = matches!(s.period, Some(Period::Year | Period::LastYear));
+        let monthly = yearly || r.current.days > 62;
+        let (labels, now) = series(&r.current, &m.daily, monthly);
+        let (_, mut prior) = series(&r.previous, &b.daily, monthly);
+        let trimmed = prior.len() > now.len();
+        prior.truncate(now.len());
+        let low = now.iter().chain(&prior).copied().min().unwrap_or(0).min(0);
+        let high = now.iter().chain(&prior).copied().max().unwrap_or(0).max(1);
+        let mut header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(if monthly {
+                "每月净支出"
+            } else {
+                "每日净支出"
+            })
+            .child(div().text_color(rgb(theme::BRAND)).child("━━ 本期"))
+            .child(div().text_color(rgb(theme::MUTED)).child(if trimmed {
+                format!("┄ 对比期（仅绘前 {} 个点）", now.len())
+            } else {
+                "┄ 对比期".into()
+            }))
+            .child(div().flex_1());
+        if !yearly {
+            for (i, title) in ["环比", "同比"].into_iter().enumerate() {
+                header = header.child(
+                    div()
+                        .id(("compare", i))
+                        .role(gpui::Role::Button)
+                        .aria_label(title)
+                        .cursor_pointer()
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(if s.yoy == (i == 1) {
+                            theme::SELECTED
+                        } else {
+                            theme::NAV
+                        }))
+                        .child(title)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stats.yoy = i == 1;
+                            this.load_stats(cx)
+                        })),
+                );
+            }
+        }
+        let mut axis = div()
+            .flex()
+            .justify_between()
+            .text_xs()
+            .text_color(rgb(theme::MUTED));
+        let n = labels.len().min(6);
+        for i in 0..n {
+            axis = axis.child(labels[i * (labels.len() - 1) / (n - 1).max(1)].clone());
+        }
+        let scale = div()
+            .flex()
+            .flex_col()
+            .h(px(146.))
+            .justify_between()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(yuan(high))
+            .child(yuan((high + low) / 2))
+            .child(yuan(low));
+        let chart = div()
+            .mt_3()
+            .p_4()
+            .rounded_lg()
+            .bg(rgb(theme::SURFACE))
+            .child(header)
+            .child(
+                div().mt_3().flex().gap_3().child(scale).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(charts::comparison(now, prior, low, high))
+                        .child(axis),
+                ),
+            )
+            .child(div().mt_3().text_color(rgb(theme::MUTED)).child(format!(
+                "单笔最高 {}　　退款 {}　　收支及退款 {} 笔　　净支出已扣退款，不含内部转账",
+                yuan(r.highest.into()),
+                yuan(m.refunds),
+                m.count
+            )));
+        body = body.child(tabs).child(cards).child(chart);
         body
     }
 }
