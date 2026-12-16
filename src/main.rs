@@ -3963,7 +3963,20 @@ mod native_ui {
             click(cx, "skip-1");
             cx.simulate_keystrokes("ctrl-s ctrl-r ctrl-r");
             cx.run_until_parked();
-            assert!(cx.debug_bounds("commit-import").is_some());
+            for (width, height) in [(720., 720.), (1024., 550.), (1440., 900.)] {
+                cx.simulate_resize(gpui::size(px(width), px(height)));
+                cx.run_until_parked();
+                let card = cx.debug_bounds("confirm-card").unwrap();
+                let button = cx.debug_bounds("commit-import").unwrap();
+                assert!(
+                    card.top() >= px(0.)
+                        && card.bottom() <= px(height)
+                        && button.right() <= card.right()
+                        && button.bottom() <= card.bottom(),
+                    "{width} {card:?} {button:?}"
+                );
+                assert!(cx.debug_bounds("review-footer").is_none());
+            }
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
             assert!(cx.debug_bounds("review-import").is_some());

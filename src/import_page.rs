@@ -1027,11 +1027,89 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
             );
         };
         let t = p.totals();
-        let title = if self.import_page.confirm {
-            "确认入账"
-        } else {
-            "核对账单"
-        };
+        if self.import_page.confirm {
+            let summary = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(theme::SELECTED))
+                .child(format!(
+                    "选中 {} 笔　跳过 {} 笔",
+                    t.count,
+                    p.items.len() - t.count
+                ))
+                .child(format!(
+                    "净支出 {}　收入 {}",
+                    money(t.expense),
+                    money(t.income)
+                ))
+                .child(div().text_sm().child(format!(
+                    "支出原额 {}　退款 {}",
+                    money(t.expense + t.refunds),
+                    money(t.refunds)
+                )))
+                .child(
+                    div()
+                        .text_sm()
+                        .child(format!("内部转账 {}（不计收支）", money(t.transfers))),
+                );
+            let card = div()
+                .debug_selector(|| "confirm-card".into())
+                .w_full()
+                .max_w(px(520.))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded(px(theme::RADIUS))
+                .border_1()
+                .border_color(rgb(theme::LINE))
+                .bg(rgb(theme::SURFACE))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("确认导入"),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child(self.import_page.review_source.clone()),
+                )
+                .child(summary)
+                .child(
+                    div()
+                        .text_sm()
+                        .child("未勾选的记录不会入账。暂不支持整批撤销，建议先备份。"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_3()
+                        .child(
+                            self.statement_button("cancel-import", "返回核对 Esc")
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.import_page.confirm = false;
+                                    cx.notify()
+                                }))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
+                        )
+                        .child(
+                            self.statement_button("commit-import", "确认导入 Ctrl+S")
+                                .bg(rgb(theme::PRIMARY))
+                                .text_color(rgb(theme::ON_PRIMARY))
+                                .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx)))
+                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
+                        ),
+                );
+            return panel.items_center().justify_center().child(card);
+        }
+        let title = "核对账单";
         let panel = panel.gap_2().child(
             div()
                 .flex()
@@ -1126,28 +1204,7 @@ s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new
                         )),
                 )
             });
-        if self.import_page.confirm {
-            return panel
-                .child("确认将选中交易写入账本？暂不支持整批撤销，建议先备份。")
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(
-                            self.statement_button("cancel-import", "返回核对 Esc")
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.import_page.confirm = false;
-                                    cx.notify()
-                                }))
-                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
-                        )
-                        .child(
-                            self.statement_button("commit-import", "确认入账 Ctrl+S")
-                                .on_click(cx.listener(|s, _, _, cx| s.submit_import(cx)))
-                                .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
-                        ),
-                );
-        }
+
         let grid = || {
             div()
                 .w_full()
