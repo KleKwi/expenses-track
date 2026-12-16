@@ -142,19 +142,21 @@ impl Desktop {
             .flex_wrap()
             .gap_2()
             .child(format!("回收站 · 全部 {total} 笔"))
-            .child(self.trash_button(
-                "trash-all",
-                if n == total { "取消全选" } else { "全选" }.into(),
-                |s, _| {
-                    let t = &mut s.bulk.trash;
-                    if t.selected.len() == t.rows.len() {
-                        t.selected.clear()
-                    } else {
-                        t.selected = t.rows.iter().map(|r| r.id.clone()).collect()
-                    }
-                },
-                cx,
-            ))
+            .when(total > 0, |p| {
+                p.child(self.trash_button(
+                    "trash-all",
+                    if n == total { "取消全选" } else { "全选" }.into(),
+                    |s, _| {
+                        let t = &mut s.bulk.trash;
+                        if t.selected.len() == t.rows.len() {
+                            t.selected.clear()
+                        } else {
+                            t.selected = t.rows.iter().map(|r| r.id.clone()).collect()
+                        }
+                    },
+                    cx,
+                ))
+            })
             .when(n > 0, |p| {
                 p.child(self.trash_button(
                     "trash-restore",
@@ -294,7 +296,7 @@ impl Desktop {
                         div()
                             .text_sm()
                             .text_color(rgb(theme::MUTED))
-                            .child(self.status.clone()),
+                            .child(format!("账单页反馈（当前筛选） · {}", self.status)),
                     )
                     .child(list),
             )
