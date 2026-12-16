@@ -8,14 +8,19 @@ pub(super) struct Trash {
     pub rows: Vec<DeletedBill>,
     selected: BTreeSet<String>,
     page: usize,
+    pending: Option<Vec<String>>,
 }
 impl Trash {
     pub fn refresh(&mut self, rows: Vec<DeletedBill>) {
+        self.pending = None;
         self.rows = rows;
         self.selected.clear();
         self.page = self.page.min(self.rows.len().saturating_sub(1) / SIZE);
     }
     pub fn close(&mut self) {
+        if self.pending.take().is_some() {
+            return;
+        }
         self.open = false;
         self.page = 0;
         self.selected.clear();
@@ -39,7 +44,13 @@ impl Desktop {
             .py_1()
             .rounded_md()
             .text_sm()
-            .text_color(rgb(theme::BRAND))
+            .text_color(rgb(
+                if matches!(id, "trash-purge" | "trash-empty" | "trash-confirm") {
+                    theme::ERROR
+                } else {
+                    theme::BRAND
+                },
+            ))
             .child(label)
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.bulk_ready() {
@@ -64,6 +75,67 @@ impl Desktop {
         let t = &self.bulk.trash;
         let n = t.selected.len();
         let total = t.rows.len();
+        if let Some(ids) = &t.pending {
+            return div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(gpui::rgba(0x000000aa))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .rounded_xl()
+                        .p_6()
+                        .bg(rgb(theme::SURFACE))
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(format!(
+                            "{} {} 笔账单？",
+                            if ids.len() == total {
+                                "清空回收站，共"
+                            } else {
+                                "彻底删除所选"
+                            },
+                            ids.len()
+                        ))
+                        .child(
+                            div()
+                                .text_sm()
+                                .child("无法从回收站恢复。导入历史、去重编号和已有备份会保留。"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_4()
+                                .child(self.trash_button(
+                                    "trash-cancel",
+                                    "取消".into(),
+                                    |s, _| s.bulk.trash.pending = None,
+                                    cx,
+                                ))
+                                .child(self.trash_button(
+                                    "trash-confirm",
+                                    "确认彻底删除".into(),
+                                    |s, cx| {
+                                        if let Some(ids) = s.bulk.trash.pending.take() {
+                                            s.request(
+                                                Some(Change::Purge {
+                                                    revision: s.bulk.revision,
+                                                    ids,
+                                                }),
+                                                cx,
+                                            )
+                                        }
+                                    },
+                                    cx,
+                                )),
+                        ),
+                );
+        }
         let bar = div()
             .flex()
             .items_center()
@@ -96,6 +168,27 @@ impl Desktop {
                             }),
                             cx,
                         )
+                    },
+                    cx,
+                ))
+            })
+            .when(n > 0, |p| {
+                p.child(self.trash_button(
+                    "trash-purge",
+                    format!("彻底删除 {n} 笔"),
+                    |s, _| {
+                        s.bulk.trash.pending = Some(s.bulk.trash.selected.iter().cloned().collect())
+                    },
+                    cx,
+                ))
+            })
+            .when(total > 0, |p| {
+                p.child(self.trash_button(
+                    "trash-empty",
+                    "清空回收站".into(),
+                    |s, _| {
+                        s.bulk.trash.pending =
+                            Some(s.bulk.trash.rows.iter().map(|r| r.id.clone()).collect())
                     },
                     cx,
                 ))

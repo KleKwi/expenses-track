@@ -394,7 +394,8 @@ impl Desktop {
     ) {
         let saving = write.is_some();
         let restoring = matches!(write, Some(Change::RestoreDeleted { .. }));
-        let bulk = restoring || matches!(write, Some(Change::Bulk { .. }));
+        let purging = matches!(write, Some(Change::Purge { .. }));
+        let bulk = purging || restoring || matches!(write, Some(Change::Bulk { .. }));
         let deleting = matches!(
             write,
             Some(
@@ -491,7 +492,9 @@ impl Desktop {
                             this.finish_saved_draft();
                             this.page = Page::Ledger;
                         }
-                        let prefix = if restoring {
+                        let prefix = if purging {
+                            "已彻底删除 · "
+                        } else if restoring {
                             "已恢复 · "
                         } else if deleting {
                             "已删除 · "
@@ -3794,6 +3797,24 @@ mod native_ui {
             click(cx, "trash-restore");
             assert_eq!(read().count, 31);
             click(cx, "trash-close");
+            click(cx, "bulk-all");
+            click(cx, "bulk-delete");
+            click(cx, "bulk-confirm");
+            click(cx, "trash-open");
+            click(cx, "trash-row-0");
+            click(cx, "trash-purge");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert_eq!(read().deleted.len(), 31);
+            click(cx, "trash-purge");
+            click(cx, "trash-confirm");
+            assert_eq!(read().deleted.len(), 30);
+            click(cx, "trash-empty");
+            click(cx, "trash-cancel");
+            assert_eq!(read().deleted.len(), 30);
+            click(cx, "trash-empty");
+            click(cx, "trash-confirm");
+            assert!(read().deleted.is_empty());
         });
     }
     #[test]
