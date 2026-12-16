@@ -71,6 +71,7 @@ pub(super) struct ImportPage {
     confirm: bool,
     replacing: bool,
     cursor: Option<usize>,
+    from_recent: bool,
     batch_cursor: Option<usize>,
     batch_scroll: ScrollHandle,
     detail_cursor: Option<usize>,
@@ -256,7 +257,8 @@ impl Desktop {
             return;
         }
         let p = &mut self.import_page;
-        if p.details.take().is_none() {
+        if p.details.take().is_none() || p.from_recent {
+            p.from_recent = false;
             p.history = None;
             p.message.clear();
         } else {
@@ -359,9 +361,16 @@ impl Desktop {
             return panel
                 .child(
                     div().flex().child(
-                        self.statement_button("history-back", "返回批次列表 Esc")
-                            .on_click(cx.listener(|s, _, _, cx| s.back_history(cx)))
-                            .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
+                        self.statement_button(
+                            "history-back",
+                            if self.import_page.from_recent {
+                                "返回导入 Esc"
+                            } else {
+                                "返回批次列表 Esc"
+                            },
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.back_history(cx)))
+                        .apply(|el| crate::motion::feedback(el, theme::SELECTED)),
                     ),
                 )
                 .child(div().child("批次流水").tip(
@@ -972,9 +981,31 @@ impl Desktop {
                                 .flex_wrap()
                                 .justify_between()
                                 .gap_3()
-                                .child("历史批次与账单导出")
-                                .child(toolbar),
-                        ),
+.child("导入历史")
+.child(toolbar),
+).when_some(self.import_page.overview.as_ref().and_then(|v|v.as_ref().ok()),|card,data|{
+let columns=|source:Div,time:String,posted:String,skipped:String,status:&'static str,action:&'static str|div().flex().items_center().gap_2().text_sm()
+.child(source.flex_1().min_w_0())
+.child(div().w(px(148.)).text_color(rgb(theme::MUTED)).child(time))
+.child(div().w(px(74.)).child(posted)).child(div().w(px(68.)).child(skipped))
+.child(div().w(px(56.)).text_color(rgb(theme::BRAND)).child(status))
+.child(div().w(px(54.)).text_color(rgb(theme::BRAND)).child(action));
+card.when(data.recent.is_empty(),|d|d.child(div().text_color(rgb(theme::MUTED)).child("暂无导入记录")))
+.when(!data.recent.is_empty(),|d|d.child(div().text_color(rgb(theme::MUTED)).child(columns(div().child("来源与账期"),"导入时间 · UTC".into(),"已入账".into(),"跳过".into(),"状态","操作"))))
+.children(data.recent.iter().enumerate().map(|(i,h)|{
+let period=match &h.period {Some((a,b)) if a==b=>a.clone(),Some((a,b))=>format!("{a} 至 {b}"),None=>"无入账日期".into()};
+let id=h.id.clone();
+div().id(("recent-import",i)).cursor_pointer().border_t_1().border_color(rgb(theme::LINE)).pt_2()
+.when(self.draft.is_none(),|d|d.role(gpui::Role::Button).aria_label(format!("查看{} {} 批次详情",h.source,period)))
+.child(columns(div().child(h.source).child(div().text_xs().text_color(rgb(theme::MUTED)).child(period)),h.created_utc.clone(),format!("{} 笔",h.original.count),format!("{} 行",h.skipped),"已完成","详情 ›"))
+.on_click(cx.listener(move|s,_,_,cx|{
+if s.busy||s.uncertain||s.draft.is_some()||s.page!=super::Page::Import||s.import_page.route()!="import"||s.import_page.loading.0.is_some(){return;}
+let Some(Ok(data))=&s.import_page.overview else{return};
+if !data.recent.get(i).is_some_and(|h|h.id==id){return;}
+s.fetch_history(|w|w.batch_rows(id.clone()),|p,lines|{p.history=Some((0,Vec::new()));p.from_recent=true;p.detail_cursor=None;p.detail_scroll=Default::default();p.details=Some(lines);},cx);
+})).apply(|d|crate::motion::feedback(d,theme::SURFACE))
+}))
+}),
                     ),
             );
         };
