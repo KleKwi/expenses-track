@@ -80,7 +80,7 @@ impl Ledger {
         if !valid_day(start) || !valid_day(end) || start > end {
             return Err("导出日期范围无效".into());
         }
-        let details = tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.kind_code(),f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code())]).map_err(sql_error)?;
+        let details = tx.prepare(&format!("SELECT 1 {FILTER_BASE} AND (e.merchant IS NOT NULL OR e.occurred_time IS NOT NULL) LIMIT 1")).map_err(sql_error)?.exists(params![start,end,f.kind_code(),f.category,f.keyword,f.imported,f.statement_format.map(|s|s.code()), f.merchant.as_deref()]).map_err(sql_error)?;
         let v2 = details
             || tx
                 .prepare(&format!(
@@ -94,7 +94,8 @@ impl Ledger {
                     f.category,
                     f.keyword,
                     f.imported,
-                    f.statement_format.map(|s| s.code())
+                    f.statement_format.map(|s| s.code()),
+                    f.merchant.as_deref()
                 ])
                 .map_err(sql_error)?;
         let mut q = tx
@@ -116,7 +117,8 @@ impl Ledger {
                     f.category,
                     f.keyword,
                     f.imported,
-                    f.statement_format.map(|s| s.code())
+                    f.statement_format.map(|s| s.code()),
+                    f.merchant.as_deref()
                 ],
                 |r| {
                     let id: String = r.get(0)?;
@@ -459,6 +461,14 @@ mod tests {
             imported: Some(false),
             ..Default::default()
         };
+        let mut exact = f.clone();
+        exact.keyword.clear();
+        exact.merchant = Some("面馆".into());
+        assert_eq!(db.search(&exact).unwrap().expense, 8000);
+        exact.merchant = Some("面".into());
+        assert_eq!(db.search(&exact).unwrap().count, 0);
+        exact.merchant = Some(String::new());
+        assert_eq!(db.search(&exact).unwrap().count, 32);
         let first = db.search(&f).unwrap();
         assert_eq!(
             (

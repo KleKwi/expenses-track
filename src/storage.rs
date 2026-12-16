@@ -550,7 +550,8 @@ let (kind,_,category)=event_fields(e,row.special.as_ref()).map_err(|_|Failure::W
             f.category,
             f.keyword,
             f.imported,
-            f.statement_format.map(|s| s.code())
+            f.statement_format.map(|s| s.code()),
+            f.merchant.as_deref()
         ];
         {
             let mut totals = tx.prepare(&format!(
@@ -657,7 +658,8 @@ const FILTER_BASE: &str =
     "FROM entries e LEFT JOIN categories c ON c.id=e.category_id WHERE deleted_at IS NULL
 AND occurred_day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR (?3=1 AND kind='income') OR (?3=0 AND kind IN ('expense','refund')) OR (?3=2 AND kind='expense') OR (?3=3 AND kind='refund') OR (?3=4 AND kind='transfer'))
 AND (?4 IS NULL OR name=?4) AND (instr(lower(note),lower(?5))>0 OR instr(lower(e.merchant),lower(?5))>0) AND (?6 IS NULL OR (e.origin='import')=?6)
-AND (?7 IS NULL OR EXISTS(SELECT 1 FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id AND ib.statement_format=?7))";
+AND (?7 IS NULL OR EXISTS(SELECT 1 FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.entry_id=e.id AND ib.statement_format=?7))
+ AND (?8 IS NULL OR trim(coalesce((SELECT o.merchant FROM entries o WHERE o.id=e.original_id),e.merchant,''))=?8)";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExactKind {
     Expense = 2,
@@ -680,6 +682,8 @@ pub struct Filter {
     pub income: Option<bool>,
     pub exact_kind: Option<ExactKind>,
     pub category: Option<String>,
+    /// Exact attributed merchant; empty selects the unnamed group.
+    pub merchant: Option<String>,
     pub keyword: String,
     pub imported: Option<bool>,
     pub statement_format: Option<crate::import::StatementFormat>,

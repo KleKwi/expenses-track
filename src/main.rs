@@ -1025,6 +1025,7 @@ impl Desktop {
                 _ => None,
             },
             category: (f.category != 0).then(|| cats[f.category].to_owned()),
+            merchant: None,
             keyword: f.keyword.read(cx).text().trim().to_owned(),
             statement_format: {
                 use expenses_track::import::StatementFormat::*;
