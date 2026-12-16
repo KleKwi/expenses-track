@@ -630,7 +630,7 @@ impl Desktop {
         };
         self.request(None, cx)
     }
-    fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn dashboard(&self, stack: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div().id("dashboard").flex_1().min_h_0().overflow_y_scroll();
         let Some(m) = &self.overview else {
             return panel;
@@ -782,7 +782,7 @@ impl Desktop {
                 )
         };
         let shares = ranks.iter().all(|r| r.tenths.is_some()) && m.expense > 0 && !ranks.is_empty();
-        let mut composition = block("支出构成");
+        let mut composition = block("支出构成").min_h(px(302.));
         if shares {
             composition = composition
                 .child(
@@ -791,22 +791,52 @@ impl Desktop {
                         .flex_wrap()
                         .items_center()
                         .gap_3()
-                        .child(charts::ring(
-                            ranks.iter().map(|r| r.fen).collect(),
-                            m.expense,
-                        ))
-                        .child(div().flex_1().min_w(px(128.)).children(
-                            ranks.iter().take(5).enumerate().map(|(i, r)| {
+                        .child(
+                            div()
+                                .relative()
+                                .size(px(165.))
+                                .flex_none()
+                                .child(charts::ring(
+                                    ranks.iter().map(|r| r.fen).collect(),
+                                    m.expense,
+                                ))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .max_w(px(108.))
+                                                .truncate()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child(yuan(m.expense)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(theme::MUTED))
+                                                .child(format!("{} 个分类", ranks.len())),
+                                        ),
+                                ),
+                        )
+                        .child(div().flex_1().min_w(px(196.)).children(
+                            ranks.iter().take(6).enumerate().map(|(i, r)| {
                                 let v = r.tenths.unwrap_or_default();
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .mb_2()
+                                    .h(px(33.))
                                     .child(
                                         div().size(px(9.)).rounded_full().bg(rgb(charts::color(i))),
                                     )
                                     .child(div().flex_1().truncate().child(r.category.to_owned()))
+                                    .child(div().max_w(px(100.)).truncate().child(yuan(r.fen)))
                                     .child(format!("{}.{}%", v / 10, v % 10))
                             }),
                         )),
@@ -815,8 +845,8 @@ impl Desktop {
                     div()
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
-                        .child(if ranks.len() > 5 {
-                            "仅列前五类，完整金额见排行"
+                        .child(if ranks.len() > 6 {
+                            "仅列前六类，完整金额见排行"
                         } else {
                             "占比四舍五入，合计可能不等于 100%"
                         }),
@@ -828,7 +858,7 @@ impl Desktop {
                 "净支出非正或有分类净额为负，不展示占比"
             });
         }
-        let mut daily = block("每日净支出");
+        let mut daily = block("每日净支出").min_h(px(302.));
         if let Some((start, end)) = &m.range {
             let days = end[8..].parse::<usize>().unwrap_or(0);
             let values: Vec<_> = (1..=days)
@@ -840,7 +870,7 @@ impl Desktop {
                 })
                 .collect();
             let peak = values.iter().max().copied().unwrap_or(0);
-            daily = daily.child(charts::trend(values)).child(
+            daily = daily.child(charts::bars(values)).child(
                 div()
                     .flex()
                     .justify_between()
@@ -851,60 +881,83 @@ impl Desktop {
                     .child(format!("{days} 日")),
             );
         }
-        let rank = block("分类支出排行").children(ranks.into_iter().enumerate().map(|(i, r)| {
-            div()
-                .mt_2()
-                .flex()
-                .gap_2()
-                .items_center()
-                .child(
+        let rank =
+            block("分类支出排行")
+                .min_h(px(302.))
+                .children(ranks.into_iter().enumerate().map(|(i, r)| {
                     div()
-                        .text_color(rgb(charts::color(i)))
-                        .child(format!("{:02}", r.rank)),
-                )
-                .child(div().flex_1().truncate().child(r.category.to_owned()))
-                .child(yuan(r.fen))
-        }));
-        let recent = block("最近流水").children(m.rows.iter().take(5).map(|e| {
-            let label = transaction_summary(e.merchant.as_deref(), &e.note);
-            div()
-                .mt_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_color(rgb(theme::MUTED))
-                        .child(e.day[5..].to_owned()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .truncate()
-                        .child(format!("{}　{}", e.category, label)),
-                )
-                .child(format!(
-                    "{} {}",
-                    e.special
-                        .as_ref()
-                        .map_or(if e.income { "+" } else { "−" }, |s| s.label()),
-                    yuan(e.fen as i128)
-                ))
-        }));
+                        .min_h(px(39.))
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_color(rgb(charts::color(i)))
+                                .child(format!("{:02}", r.rank)),
+                        )
+                        .child(div().flex_1().truncate().child(r.category.to_owned()))
+                        .when_some(r.tenths, |row, t| {
+                            row.child(
+                                div()
+                                    .flex_1()
+                                    .h(px(6.))
+                                    .rounded_full()
+                                    .bg(rgb(theme::LINE))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(rgb(charts::color(i)))
+                                            .w(gpui::relative(t as f32 / 1000.)),
+                                    ),
+                            )
+                        })
+                        .child(yuan(r.fen))
+                }));
+        let recent = block("最近流水")
+            .min_h(px(302.))
+            .children(m.rows.iter().take(5).map(|e| {
+                let label = transaction_summary(e.merchant.as_deref(), &e.note);
+                div()
+                    .min_h(px(39.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(rgb(theme::MUTED))
+                            .child(e.day[5..].to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(format!("{}　{}", e.category, label)),
+                    )
+                    .child(format!(
+                        "{} {}",
+                        e.special
+                            .as_ref()
+                            .map_or(if e.income { "+" } else { "−" }, |s| s.label()),
+                        yuan(e.fen as i128)
+                    ))
+            }));
         panel
             .child(
                 div()
                     .flex()
-                    .gap_4()
+                    .when(stack, |row| row.flex_col())
+                    .when(!stack, |row| row.gap_4())
                     .child(composition)
-                    .child(daily.flex_grow(58. / 42.)),
+                    .child(daily.when(!stack, |card| card.flex_grow(58. / 42.))),
             )
             .child(
                 div()
                     .flex()
-                    .gap_4()
+                    .when(stack, |row| row.flex_col())
+                    .when(!stack, |row| row.gap_4())
                     .child(rank)
-                    .child(recent.flex_grow(58. / 42.)),
+                    .child(recent.when(!stack, |card| card.flex_grow(58. / 42.))),
             )
             .when(!m.daily.is_empty(), |p| {
                 p.child(block("每日明细").child(
@@ -1763,7 +1816,11 @@ impl Render for Desktop {
                     .when(self.page == Page::Overview, |panel| {
                         panel
                             .children(self.input.clone())
-                            .when(!self.preview(), |p| p.child(self.dashboard(cx)))
+                            .when(!self.preview(), |p| {
+                                p.child(
+                                    self.dashboard(window.viewport_size().width < px(1280.), cx),
+                                )
+                            })
                     })
                     .when(
                         !self.probe && self.page == Page::Ledger && !self.rows.is_empty(),

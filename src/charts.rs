@@ -10,10 +10,10 @@ pub fn ring(values: Vec<i128>, total: i128) -> impl IntoElement {
         |_, _, _| (),
         move |bounds, _, window, _| {
             let center = bounds.center();
-            let radius = bounds.size.width.min(bounds.size.height) * 0.39;
+            let radius = bounds.size.width.min(bounds.size.height) * 0.435;
             let mut sum = 0;
             for (i, v) in values.into_iter().enumerate() {
-                let mut arc = PathBuilder::stroke(px(16.));
+                let mut arc = PathBuilder::stroke(px(19.));
                 let steps = ((v as f64 / total as f64) * 240.).ceil() as usize;
                 for j in 0..=steps.max(1) {
                     let fraction =
@@ -36,45 +36,50 @@ pub fn ring(values: Vec<i128>, total: i128) -> impl IntoElement {
             }
         },
     )
-    .size(px(154.))
+    .size(px(165.))
 }
 
-pub fn trend(values: Vec<i128>) -> impl IntoElement {
+pub fn bars(values: Vec<i128>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, w, _| {
             let low = values.iter().copied().min().unwrap_or(0).min(0);
             let high = values.iter().copied().max().unwrap_or(0).max(0);
-            let y = |v: i128| {
-                b.origin.y
-                    + px(4.)
-                    + (b.size.height - px(8.)) * ((high - v) as f32 / (high - low).max(1) as f32)
-            };
+            let span = (high - low).max(1) as f32;
+            let y = |fraction: f32| b.origin.y + px(6.) + (b.size.height - px(12.)) * fraction;
+            let zero = y(high as f32 / span);
             let mut grid = PathBuilder::stroke(px(1.));
-            for value in [low, 0, high / 2, high] {
-                grid.move_to(point(b.origin.x, y(value)));
-                grid.line_to(point(b.right(), y(value)));
+            for n in 0..=4 {
+                let h = y(n as f32 / 4.);
+                grid.move_to(point(b.left(), h));
+                grid.line_to(point(b.right(), h));
             }
             if let Ok(p) = grid.build() {
                 w.paint_path(p, rgb(crate::theme::LINE));
             }
-            let mut line = PathBuilder::stroke(px(2.5));
-            for (i, v) in values.iter().enumerate() {
-                let p = point(
-                    b.origin.x + b.size.width * (i as f32 / (values.len() - 1).max(1) as f32),
-                    y(*v),
-                );
-                if i == 0 {
-                    line.move_to(p)
-                } else {
-                    line.line_to(p)
+            w.paint_quad(fill(
+                Bounds::new(point(b.left(), zero), size(b.size.width, px(1.))),
+                rgb(crate::theme::MUTED),
+            ));
+            let slot = b.size.width / values.len().max(1) as f32;
+            for (i, v) in values.into_iter().enumerate() {
+                if v == 0 {
+                    continue;
                 }
-            }
-            if let Ok(p) = line.build() {
-                w.paint_path(p, rgb(0x608cff));
+                let top = y((high - v) as f32 / span);
+                let (origin, height, color) = if v < 0 {
+                    (zero, top - zero, 0x4dd0b8)
+                } else {
+                    (top, zero - top, 0x608cff)
+                };
+                let rect = Bounds::new(
+                    point(b.left() + slot * (i as f32 + 0.18), origin),
+                    size(slot * 0.64, height.max(px(1.))),
+                );
+                w.paint_quad(fill(rect, rgb(color)).corner_radii(px(2.)));
             }
         },
     )
     .w_full()
-    .h(px(154.))
+    .h(px(205.))
 }
